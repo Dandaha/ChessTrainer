@@ -1,22 +1,18 @@
-import { type Color, type MoveNode, answerLine, createGame, describeGameEnd, displayComment, gameEnd, lineLabel, moveSpellings, playMove } from '@chess/chess-core';
+import { type Color, type MoveNode, answerLine, createGame, describeGameEnd, gameEnd, lineLabel, moveSpellings, playMove } from '@chess/chess-core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { dialogOpen } from '../Dialogs.tsx';
-import { type CardDetail, type QueueSummary, type SavedPosition, type TrainingStats, api, useServerOnline } from '../api.ts';
+import { type PositionCardDetail, type QueueSummary, type SavedPosition, type TrainingLine, type TrainingStats, api, useServerOnline } from '../api.ts';
 import { Board, type DrawShape } from '../Board.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { Empty, PageHeader, buttonClass, primaryClass } from '../components/ui.tsx';
 import { navigate, useRoute } from '../router.ts';
 import { LineDrill } from '../components/LineDrill.tsx';
+import { LineSession, type LineSessionResult } from './LineSession.tsx';
 import { useWorkspace } from '../workspace.tsx';
 import { typedMoveProblem } from '../moveText.ts';
 
+/** How a review is recorded: 1 Again, 2 Hard, 3 Good, 4 Easy. The result decides it, not a button. */
 type Grade = 1 | 2 | 3 | 4;
-const GRADES: { grade: Grade; label: string }[] = [
-  { grade: 1, label: 'Again' },
-  { grade: 2, label: 'Hard' },
-  { grade: 3, label: 'Good' },
-  { grade: 4, label: 'Easy' },
-];
 
 /** A saved position solved as practice (a set, on demand): no review card is behind it. */
 interface PracticeCard {
@@ -25,7 +21,8 @@ interface PracticeCard {
   saved: SavedPosition;
 }
 
-type SessionCard = CardDetail | PracticeCard;
+/** Saved positions only: repertoire moves are trained in lines (LineSession). */
+type SessionCard = PositionCardDetail | PracticeCard;
 
 /** How one position of a practice session went: right the first time, or not. */
 interface SolveResult {
@@ -76,7 +73,9 @@ export function TrainingScreen() {
   const solveSet = route.params.get('set');
   const [summary, setSummary] = useState<QueueSummary | null>(null);
   const [stats, setStats] = useState<TrainingStats | null>(null);
-  const [session, setSession] = useState<CardDetail[] | null>(null);
+  // A session under way: its lines first, then its positions; and how the last one went.
+  const [session, setSession] = useState<{ lines: TrainingLine[]; positions: PositionCardDetail[]; stage: 'lines' | 'positions' } | null>(null);
+  const [lastRun, setLastRun] = useState<(LineSessionResult & { stopped: boolean }) | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // With a repertoire chosen, the counts are that repertoire's, as its session will show them.
@@ -105,11 +104,20 @@ export function TrainingScreen() {
 
   const start = async (type?: 'repertoire_move' | 'saved_position') => {
     try {
-      setSession(await api.trainingQueue({ type, repertoireId }));
+      const next = await api.trainingSession({ type, repertoireId });
+      setLastRun(null);
+      if (!next.lines.length && !next.positions.length) refresh();
+      else setSession({ ...next, stage: next.lines.length ? 'lines' : 'positions' });
     } catch (e) {
       setError((e as Error).message);
     }
   };
+  const endSession = () => {
+    setSession(null);
+    refresh();
+  };
+  // Another repertoire opened (or all of them): a session under way for the one before ends.
+  useEffect(() => setSession(null), [repertoireId]);
 
   if (drill) {
     return (
@@ -125,17 +133,20 @@ export function TrainingScreen() {
 
   if (solveSet) return <SetSolve key={solveSet} setId={solveSet} />;
 
-  if (session) {
+  if (session?.stage === 'lines') {
     return (
-      <Session
-        cards={session}
-        onEnd={() => {
-          setSession(null);
-          refresh();
+      <LineSession
+        lines={session.lines}
+        onEnd={(result, stopped) => {
+          setLastRun({ ...result, stopped });
+          // Stopped: the whole session ends, positions and all; done: the positions follow.
+          if (!stopped && session.positions.length) setSession({ ...session, stage: 'positions' });
+          else endSession();
         }}
       />
     );
   }
+  if (session?.stage === 'positions') return <Session cards={session.positions} onEnd={endSession} />;
 
   return (
     <div className="flex h-full flex-col">
@@ -148,6 +159,19 @@ export function TrainingScreen() {
               Try again
             </button>
           </Empty>
+        )}
+        {lastRun && lastRun.asked + lastRun.learned > 0 && (
+          <p role="status" className="rounded-xl bg-accent-soft px-5 py-3 text-sm">
+            {lastRun.stopped ? 'Session stopped: ' : 'Session done: '}
+            {[
+              lastRun.lines > 0 && `${lastRun.lines} line${lastRun.lines === 1 ? '' : 's'}`,
+              lastRun.asked > 0 && `${lastRun.right} of ${lastRun.asked} answer${lastRun.asked === 1 ? '' : 's'} right`,
+              lastRun.learned > 0 && `${lastRun.learned} new move${lastRun.learned === 1 ? '' : 's'} learned`,
+            ]
+              .filter(Boolean)
+              .join(', ')}
+            .
+          </p>
         )}
         {summary && (
           <section className="space-y-3 rounded-xl border border-line bg-surface p-5">
@@ -326,9 +350,9 @@ function Session({
   const solution = useMemo(() => (card?.kind === 'saved_position' ? answerLine(card.saved.fen, card.saved.answer) : []), [card]);
   const multi = solution.length > 1;
   /** The position before the solution's move number `p` (0: the saved position itself). */
-  const positionBefore = (p: number) => (p === 0 ? at(card!.kind === 'saved_position' ? card!.saved.fen : card!.fen) : solution[p - 1]!);
+  const positionBefore = (p: number) => (p === 0 ? at(card!.saved.fen) : solution[p - 1]!);
 
-  // Show the card: for a repertoire card, play the line up to my move, a move at a time.
+  // Show the card.
   useEffect(() => {
     timers.current.forEach(clearTimeout);
     timers.current = [];
@@ -340,35 +364,17 @@ function Session({
     setHint(false);
     graded.current = null;
     if (!card) return;
-    if (card.kind === 'saved_position') {
-      const start = at(card.saved.fen);
-      setNode(start);
-      // A mate or stalemate saved as a position: there is no move to find, so it says so and goes on.
-      const end = gameEnd([start]);
-      if (end && (end.kind === 'checkmate' || end.kind === 'stalemate')) {
-        setOutcome({ correct: true, suggested: 3, message: `Nothing to find here: ${describeGameEnd(end)}`, detail: 'This position has no legal moves.' });
-      }
-      return;
+    const start = at(card.saved.fen);
+    setNode(start);
+    // A mate or stalemate saved as a position: there is no move to find, so it says so and goes on.
+    const end = gameEnd([start]);
+    if (end && (end.kind === 'checkmate' || end.kind === 'stalemate')) {
+      setOutcome({ correct: true, suggested: 3, message: `Nothing to find here: ${describeGameEnd(end)}`, detail: 'This position has no legal moves.' });
     }
-    let current = createGame(card.startFen).root;
-    setNode(current);
-    const fast = card.line.length > 10;
-    card.line.forEach((san, i) => {
-      timers.current.push(
-        window.setTimeout(() => {
-          current = playMove(current, san);
-          setNode(current);
-        }, (i + 1) * (fast ? 120 : 280)),
-      );
-    });
-    return () => timers.current.forEach(clearTimeout);
   }, [card, index]);
 
-  const color: Color = card ? (card.kind === 'repertoire_move' ? card.repertoire.color : card.saved.sideToSolve) : 'white';
-  const ready = card && node && (card.kind === 'saved_position' || node.fen === card.fen);
-  // A repertoire move seen for the first time is learned before it is asked: the board shows it
-  // (arrow and comment) and I play it once, as in Chessable's learn mode. Reviews then ask without help.
-  const learning = card?.kind === 'repertoire_move' && card.card.state === 0;
+  const color: Color = card ? card.saved.sideToSolve : 'white';
+  const ready = !!card && !!node;
 
   const grade = useCallback(
     async (g: Grade) => {
@@ -419,7 +425,7 @@ function Session({
     setShowSolution(false);
     setOutcome(null);
     // A line goes on from the move that was missed, not from the beginning.
-    setNode(card.kind === 'saved_position' && multi ? positionBefore(progress) : at(card.kind === 'saved_position' ? card.saved.fen : card.fen));
+    setNode(multi ? positionBefore(progress) : at(card.saved.fen));
   }, [card, multi, progress]);
 
   // A layout effect: the listener for a new state is in place when the state shows, so a key pressed
@@ -444,8 +450,6 @@ function Session({
         }
         return;
       }
-      const g = Number(event.key);
-      if (g >= 1 && g <= 4) void grade(g as Grade);
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         void grade(suggestedGrade(outcome));
@@ -466,54 +470,6 @@ function Session({
       return;
     }
     setNode(played);
-    if (card.kind === 'repertoire_move') {
-      if (played.uci === card.answer.uci) {
-        setOutcome({
-          correct: true,
-          suggested: failed ? 1 : 3,
-          message: failed
-            ? `Right this time: ${card.answer.san}.`
-            : learning
-              ? `Learned: ${card.answer.san}. It comes back for review soon.`
-              : `Right: ${card.answer.san}.`,
-          detail: card.answer.comment ? displayComment(card.answer.comment) : undefined,
-        });
-      } else if (card.alternatives.some((a) => a.uci === played.uci)) {
-        setOutcome({
-          correct: true,
-          suggested: 2,
-          message: `${played.san} is in your repertoire too, but your main move is ${card.answer.san}.`,
-          detail: card.answer.comment ? displayComment(card.answer.comment) : undefined,
-          arrow: card.answer.uci,
-        });
-      } else {
-        // A move that reaches a position my repertoire reaches through my own moves is a transposition.
-        setChecking(true);
-        const reaches = await api
-          .repertoireReaches(card.repertoire.id, played.fen)
-          .then((r) => r.reaches)
-          .catch(() => false);
-        setChecking(false);
-        setOutcome(
-          reaches
-            ? {
-                correct: true,
-                suggested: failed ? 1 : 2,
-                message: `${played.san} transposes into your repertoire; here your move is ${card.answer.san}.`,
-                detail: card.answer.comment ? displayComment(card.answer.comment) : undefined,
-                arrow: card.answer.uci,
-              }
-            : {
-                correct: false,
-                suggested: 1,
-                message: `Your repertoire plays ${card.answer.san} here, not ${played.san}.`,
-                detail: card.answer.comment ? displayComment(card.answer.comment) : undefined,
-                arrow: card.answer.uci,
-              },
-        );
-      }
-      return;
-    }
     if (multi) {
       await playSolutionMove(played);
       return;
@@ -633,28 +589,23 @@ function Session({
     );
   }
 
-  /** The move to find now: the repertoire's move, or the next move of a saved position's answer. */
-  const expectedMove: { san: string; uci: string } | undefined =
-    card.kind === 'repertoire_move' ? card.answer : solution.length ? solution[progress] : undefined;
-  /** The grade offered first: a hint used makes a right answer Hard. */
+  /** The move to find now: the next move of the position's answer. */
+  const expectedMove: { san: string; uci: string } | undefined = solution.length ? solution[progress] : undefined;
+  /** The grade the result gives: a hint used makes a right answer Hard. */
   const suggestedGrade = (o: Outcome): Grade => (hint && o.correct && o.suggested > 2 ? 2 : o.suggested);
   const showAnswer = () => {
     if (!expectedMove) return;
     setFailed(true);
-    const rest = card.kind === 'saved_position' ? solution.slice(progress) : [];
+    const rest = solution.slice(progress);
     setOutcome({
       correct: false,
       suggested: 1,
       message: rest.length > 1 ? `The line: ${lineLabel(rest)}.` : `The move is ${expectedMove.san}.`,
-      detail: card.kind === 'repertoire_move' && card.answer.comment ? displayComment(card.answer.comment) : undefined,
       arrow: expectedMove.uci,
     });
   };
 
-  const shown =
-    outcome?.arrow ??
-    (showSolution ? outcome?.solution?.uci : undefined) ??
-    (learning && ready && !outcome && card.kind === 'repertoire_move' ? card.answer.uci : undefined);
+  const shown = outcome?.arrow ?? (showSolution ? outcome?.solution?.uci : undefined);
   const arrows: DrawShape[] = shown
     ? [{ orig: shown.slice(0, 2) as DrawShape['orig'], dest: shown.slice(2, 4) as DrawShape['orig'], brush: 'green' }]
     : hint && !outcome && expectedMove
@@ -681,35 +632,15 @@ function Session({
       <div className="flex min-h-0 flex-1 flex-col items-center-safe justify-center-safe gap-6 overflow-auto p-6 md:flex-row md:items-start">
         <Board node={node} orientation={color} autoShapes={arrows} viewOnly={!ready || !!outcome} onMove={(f, t, p) => void onMove(f, t, p)} onShapes={() => {}} />
         <div className="w-full max-w-sm space-y-4 md:rounded-xl md:border md:border-line md:bg-surface md:p-4">
-          {card.kind === 'repertoire_move' ? (
-            <>
-              <p className="text-sm text-muted">
-                {card.repertoire.color === 'white' ? '♔' : '♚'} {card.repertoire.name}
-                {card.card.state === 0 && ' · new'}
-                {card.nice && ' · nice to know'}
-              </p>
-              <p className="text-sm">{lineLabel(card.line.map((san, i) => ({ ply: i + 1, san }))) || 'Starting position'}</p>
-              {/* Answered, the result below says how it went: no heading asks for a move any more. */}
-              {!outcome && (
-                <h2 className="text-xl font-semibold">{!ready ? 'Watch the line…' : learning ? `New move: play ${card.answer.san}` : 'Your move'}</h2>
-              )}
-              {learning && ready && !outcome && card.answer.comment && <p className="text-sm">{displayComment(card.answer.comment)}</p>}
-            </>
-          ) : (
-            <>
-              <p className="text-sm text-muted">
-                {practice ? 'Practice: your review schedule is not changed.' : `Saved position${card.card?.state === 0 ? ' · new' : ''}`}
-              </p>
-              <h2 className="text-xl font-semibold [overflow-wrap:anywhere]">{card.saved.title}</h2>
-              <p>
-                {card.saved.sideToSolve === 'white' ? 'White' : 'Black'} to play.{' '}
-                {multi
-                  ? `Find the line: move ${Math.floor(progress / 2) + 1} of ${Math.ceil(solution.length / 2)}.`
-                  : 'Find the move.'}
-              </p>
-              {multi && progress > 0 && <p className="text-sm text-muted">{lineLabel(solution.slice(0, progress))}</p>}
-            </>
-          )}
+          <p className="text-sm text-muted">
+            {practice ? 'Practice: your review schedule is not changed.' : `Saved position${card.card?.state === 0 ? ' · new' : ''}`}
+          </p>
+          <h2 className="text-xl font-semibold [overflow-wrap:anywhere]">{card.saved.title}</h2>
+          <p>
+            {card.saved.sideToSolve === 'white' ? 'White' : 'Black'} to play.{' '}
+            {multi ? `Find the line: move ${Math.floor(progress / 2) + 1} of ${Math.ceil(solution.length / 2)}.` : 'Find the move.'}
+          </p>
+          {multi && progress > 0 && <p className="text-sm text-muted">{lineLabel(solution.slice(0, progress))}</p>}
           {ready && !outcome && (
             <input
               aria-label="Type your move"
@@ -737,10 +668,10 @@ function Session({
             />
           )}
           {/* Not sure: a hint marks the piece to move; the answer shows the move, and the card counts
-              as missed. Learning a new move already shows it. */}
-          {ready && !outcome && !learning && expectedMove && (
+              as missed. */}
+          {ready && !outcome && expectedMove && (
             <div className="flex flex-wrap gap-2 text-sm">
-              <button type="button" className={buttonClass} disabled={hint} onClick={() => setHint(true)} title="Marks the piece to move; a right answer then counts as Hard">
+              <button type="button" className={buttonClass} disabled={hint} onClick={() => setHint(true)} title="Marks the piece to move; a right answer then comes back a little sooner">
                 Hint
               </button>
               <button type="button" className={buttonClass} onClick={showAnswer} title="Shows the move; the card counts as missed">
@@ -791,24 +722,12 @@ function Session({
                   </button>
                 </div>
               ) : (
-                <>
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {GRADES.map(({ grade: g, label }) => (
-                      <button
-                        key={g}
-                        type="button"
-                        onClick={() => void grade(g)}
-                        className={g === suggestedGrade(outcome) ? primaryClass : buttonClass}
-                        title={`${label} (${g})`}
-                      >
-                        {label} <span className="text-xs opacity-70">{g}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-xs text-muted">
-                    <kbd>Enter</kbd> accepts the highlighted grade.
-                  </p>
-                </>
+                // Graded by the result, as the lines are: right is Good (Hard after a hint), missed is Again.
+                <div className="pt-1">
+                  <button type="button" className={primaryClass} onClick={() => void grade(suggestedGrade(outcome))}>
+                    {index + 1 >= cards.length ? 'Finish' : 'Next'} <kbd>Enter</kbd>
+                  </button>
+                </div>
               )}
             </div>
           )}

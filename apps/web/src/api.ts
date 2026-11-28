@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { GameDetail, GameFilters, GameSort, GameSummary, ImportEvent, ImportProgress, ImportReport, MoveStat } from '@chess/server/db/games.ts';
 import type { Color, Priority, RepEdge, RepertoireCheck } from '@chess/chess-core';
 import type { RepertoireSummary } from '@chess/server/db/repertoire.ts';
-import type { CardDetail, QueueSummary, TrainingStats } from '@chess/server/db/training.ts';
+import type { CardDetail, PositionCardDetail, QueueSummary, TrainingLine, TrainingSession, TrainingStats, TrainingStep } from '@chess/server/db/training.ts';
 import type {
   ConceptCategory,
   ConceptInput,
@@ -55,6 +55,10 @@ export type {
   ConceptSummary,
   Analysis,
   CardDetail,
+  PositionCardDetail,
+  TrainingLine,
+  TrainingSession,
+  TrainingStep,
   EngineLine,
   EngineStatus,
   QueueSummary,
@@ -325,8 +329,9 @@ export const api = {
     `/api/engine/stream${query({ fen, multipv, start: history?.startFen, moves: history?.moves.join(','), depth: settings.depth, elo: settings.elo ?? undefined })}`,
 
   trainingSummary: (repertoireId?: string) => call<QueueSummary>('GET', `/api/training/summary${query({ repertoireId })}`),
-  trainingQueue: (filter: { repertoireId?: string; type?: 'repertoire_move' | 'saved_position' } = {}) =>
-    call<CardDetail[]>('GET', `/api/training/queue${query(filter)}`),
+  /** A session: repertoire lines from the first move, then saved positions. */
+  trainingSession: (filter: { repertoireId?: string; type?: 'repertoire_move' | 'saved_position' } = {}) =>
+    call<TrainingSession>('GET', `/api/training/session${query(filter)}`),
   review: (cardId: string, rating: 1 | 2 | 3 | 4, correct: boolean) => call('POST', '/api/training/review', { cardId, rating, correct }),
   trainingStats: () => call<TrainingStats>('GET', '/api/training/stats'),
   checkMove: (fen: string, uci: string, answer?: string | null) =>

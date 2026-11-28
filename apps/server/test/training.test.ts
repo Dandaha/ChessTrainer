@@ -5,7 +5,7 @@ import { createSavedPosition, updateSavedPosition, updateSettings } from '../db/
 import { addLine, createRepertoire, getEdges, reachesByMyMove, updateMove } from '../db/repertoire.ts';
 import { engineCache, trainingCards } from '../db/schema.ts';
 import { eq } from 'drizzle-orm';
-import { queue, review, stats, summary } from '../db/training.ts';
+import { queue, review, stats, summary, trainingSession } from '../db/training.ts';
 import { buildApp } from '../src/app.ts';
 import { EngineService } from '../src/engineService.ts';
 import { firstAnswerMove } from '../src/routes/engine.ts';
@@ -46,7 +46,8 @@ describe('training cards', () => {
     const id = createRepertoire(db, { name: 'Main', color: 'white' });
     addLine(db, id, START, ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4']);
     expect(queue(db, { newPerDay: 2 })).toHaveLength(2);
-    expect(summary(db, new Date(), 2)).toMatchObject({ repertoireDue: 0, newToday: 2, total: 4 });
+    // Nf3, Bb5 and Ba4: 1.e4, White's first move, is played at the start of every line, never asked.
+    expect(summary(db, new Date(), 2)).toMatchObject({ repertoireDue: 0, newToday: 2, total: 3 });
   });
 
   it('counts as due today exactly what a session then shows, and gives positions a share of the new slots', () => {
@@ -112,7 +113,7 @@ describe('training cards', () => {
   it('schedules the next review: a wrong answer comes back soon, a right one later', () => {
     const db = freshDb();
     const id = createRepertoire(db, { name: 'Main', color: 'white' });
-    addLine(db, id, START, ['d4', 'd5', 'c4']);
+    addLine(db, id, START, ['d4', 'd5', 'c4', 'e6', 'Nc3']);
     const now = new Date('2026-11-26T10:00:00Z');
     const [a, b] = queue(db, { now });
     const again = review(db, a!.card.id, 1, false, now)!;
@@ -124,7 +125,7 @@ describe('training cards', () => {
     expect(queue(db, { now: later, newPerDay: 0 })[0]!.card.id).toBe(a!.card.id);
     const s = stats(db, now);
     expect(s.byRepertoire[0]).toMatchObject({ cards: 2, reviews: 2, accuracy: 0.5 });
-    expect(s.weakest[0]!.label).toBe('(1.d4) · Main');
+    expect(s.weakest[0]!.label).toBe('1.d4 d5 (2.c4) · Main');
   });
 });
 
@@ -247,7 +248,7 @@ describe('nice to know', () => {
     const { db } = withNiceLine();
     const cards = queue(db, { newPerDay: 20 });
     const answers = cards.map((c) => (c.kind === 'repertoire_move' ? `${c.answer.san}${c.nice ? '*' : ''}` : ''));
-    expect(answers).toEqual(['e4', 'Nf3', 'Bb5', 'Ba4', 'O-O', 'd4*']);
+    expect(answers).toEqual(['Nf3', 'Bb5', 'Ba4', 'O-O', 'd4*']);
   });
 
   it('schedules a nice-to-know card further out than a must-know one', () => {
@@ -277,8 +278,67 @@ describe('the day\'s counts for one repertoire', () => {
     addLine(db, white, START, ['e4', 'e5', 'Nf3']);
     addLine(db, black, START, ['e4', 'c5', 'Nf3', 'd6']);
     createSavedPosition(db, { fen: START, title: 'Start', inTraining: true });
-    expect(summary(db).total).toBe(5);
+    // White's 1.e4 is no card: Nf3, then Black's c5 and d6, and the position.
+    expect(summary(db).total).toBe(4);
     expect(summary(db, new Date(), 20, black)).toMatchObject({ total: 2, newToday: 2, positionsDue: 0 });
     expect(queue(db, { repertoireId: black }).length).toBe(2);
+  });
+});
+
+describe('a training session in lines', () => {
+  const asked = (line: { steps: { san: string; ask: string | null }[] }) => line.steps.map((s) => (s.ask ? `${s.san}:${s.ask}` : s.san)).join(' ');
+
+  function ruyAndSicilian() {
+    const db = freshDb();
+    const id = createRepertoire(db, { name: 'White', color: 'white' });
+    addLine(db, id, START, ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4']);
+    addLine(db, id, START, ['e4', 'c5', 'Nf3', 'd6', 'd4']);
+    return { db, id };
+  }
+
+  it('teaches new moves a whole line at a time, from the first move, with 1.e4 played for me', () => {
+    const { db } = ruyAndSicilian();
+    const { lines, positions } = trainingSession(db, { newPerDay: 20 });
+    expect(lines.map(asked)).toEqual(['e4 e5 Nf3:new Nc6 Bb5:new a6 Ba4:new', 'e4 c5 Nf3:new d6 d4:new']);
+    expect(positions).toEqual([]);
+    // Each step carries the position before it, and only asked moves carry a card.
+    expect(lines[0]!.steps[0]).toMatchObject({ fen: START, mine: true, ask: null, cardId: null });
+    expect(lines[0]!.steps.filter((s) => s.cardId).length).toBe(3);
+  });
+
+  it('keeps to the day’s new moves, ending the line at the last one', () => {
+    const { db } = ruyAndSicilian();
+    expect(trainingSession(db, { newPerDay: 2 }).lines.map(asked)).toEqual(['e4 e5 Nf3:new Nc6 Bb5:new']);
+  });
+
+  it('asks only what is due, playing the moves I know, and covers two due moves in one line', () => {
+    const { db } = ruyAndSicilian();
+    const now = new Date(2026, 10, 28, 10, 0);
+    const cards = new Map(trainingSession(db, { now, newPerDay: 20 }).lines.flatMap((l) => l.steps.filter((s) => s.cardId).map((s) => [`${l.steps.indexOf(s)}:${s.san}`, s.cardId!])));
+    // Everything learned and due in a week, but for Bb5 and Ba4, due yesterday.
+    db.$client.prepare('update training_cards set state = 2, due = ?').run(new Date(2026, 11, 5).toISOString());
+    for (const key of ['4:Bb5', '6:Ba4']) db.$client.prepare('update training_cards set due = ? where id = ?').run(new Date(2026, 10, 27).toISOString(), cards.get(key));
+    const { lines } = trainingSession(db, { now, newPerDay: 20 });
+    expect(lines.map(asked)).toEqual(['e4 e5 Nf3 Nc6 Bb5:due a6 Ba4:due']);
+  });
+
+  it('names my other prepared moves, so playing one is not counted wrong', () => {
+    const db = freshDb();
+    const id = createRepertoire(db, { name: 'Black', color: 'black' });
+    addLine(db, id, START, ['e4', 'c5']);
+    addLine(db, id, START, ['e4', 'e5']); // a side move of mine
+    const [line] = trainingSession(db, { newPerDay: 20 }).lines;
+    expect(asked(line!)).toBe('e4 c5:new');
+    expect(line!.steps[1]!.alternatives).toEqual(['e7e5']);
+  });
+
+  it('shares the new slots with saved positions, turn about, and leaves positions out of a repertoire’s own session', () => {
+    const { db, id } = ruyAndSicilian();
+    createSavedPosition(db, { fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', title: 'Back rank', inTraining: true });
+    const session = trainingSession(db, { newPerDay: 3 });
+    expect(session.lines.flatMap((l) => l.steps.filter((s) => s.ask === 'new')).length).toBe(2);
+    expect(session.positions.map((p) => p.kind)).toEqual(['saved_position']);
+    expect(trainingSession(db, { newPerDay: 3, repertoireId: id }).positions).toEqual([]);
+    expect(trainingSession(db, { newPerDay: 3, type: 'saved_position' }).lines).toEqual([]);
   });
 });

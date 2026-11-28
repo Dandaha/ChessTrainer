@@ -2,7 +2,7 @@ import { createGame, playMove } from '@chess/chess-core';
 import { EngineError, scoreValue } from '@chess/chess-tools';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../../db/client.ts';
-import { queue, review, stats, summary } from '../../db/training.ts';
+import { review, stats, summary, trainingSession } from '../../db/training.ts';
 import type { EngineService } from '../engineService.ts';
 import { bodies, parseBody } from '../validate.ts';
 
@@ -72,9 +72,10 @@ export function engineRoutes(app: FastifyInstance, db: Db, engines: EngineServic
 
   app.get('/api/training/summary', async (req) => summary(db, new Date(), newPerDay(), (req.query as { repertoireId?: string }).repertoireId || undefined));
 
-  app.get('/api/training/queue', async (req) => {
+  // A session: repertoire lines from the first move, then saved positions.
+  app.get('/api/training/session', async (req) => {
     const q = req.query as { repertoireId?: string; type?: 'repertoire_move' | 'saved_position' };
-    return queue(db, { repertoireId: q.repertoireId, type: q.type, newPerDay: newPerDay() });
+    return trainingSession(db, { repertoireId: q.repertoireId || undefined, type: q.type, newPerDay: newPerDay() });
   });
 
   app.post('/api/training/review', async (req, reply) => {

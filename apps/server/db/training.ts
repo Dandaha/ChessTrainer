@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type Color, type RepEdge, START_FEN, createGame, lineLabel, moveLabel, playMove, positionKey, repertoireTree } from '@chess/chess-core';
+import { type Color, type RepEdge, type RepTreeNode, START_FEN, createGame, lineLabel, moveLabel, playMove, positionKey, repertoireTree } from '@chess/chess-core';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { type Card, type Grade, Rating, State, createEmptyCard, fsrs } from 'ts-fsrs';
 import type { Db } from './client.ts';
 import { type SavedPosition, getSavedPosition } from './library.ts';
 import { getEdges, listRepertoires } from './repertoire.ts';
-import { repertoireMoves, repertoires, savedPositions, trainingCards, trainingReviews } from './schema.ts';
+import { positions, repertoireMoves, repertoires, savedPositions, trainingCards, trainingReviews } from './schema.ts';
 
 /**
  * Spaced repetition with FSRS. A card is one thing to remember: a main-line
@@ -88,11 +88,13 @@ export function syncCards(db: Db, now = new Date()): void {
 
 /** Cards whose target still counts: the move is still a main move of mine, the save is still in training. */
 function activeCards(db: Db, filter: { repertoireId?: string; type?: 'repertoire_move' | 'saved_position' } = {}): CardRow[] {
+  const startKey = positionKey(START_FEN);
   const rep = db
-    .select({ card: trainingCards })
+    .select({ card: trainingCards, fromKey: positions.fenKey, color: repertoires.color })
     .from(trainingCards)
     .innerJoin(repertoireMoves, eq(repertoireMoves.id, trainingCards.targetId))
     .innerJoin(repertoires, eq(repertoires.id, repertoireMoves.repertoireId))
+    .innerJoin(positions, eq(positions.id, repertoireMoves.fromPositionId))
     .where(
       and(
         eq(trainingCards.targetType, 'repertoire_move'),
@@ -103,6 +105,8 @@ function activeCards(db: Db, filter: { repertoireId?: string; type?: 'repertoire
       ),
     )
     .all()
+    // My first move as White is played at the start of every line, never asked: nobody forgets 1.e4.
+    .filter((r) => !(r.color === 'white' && r.fromKey === startKey))
     .map((r) => r.card);
   const saved =
     filter.repertoireId || filter.type === 'repertoire_move'
@@ -382,6 +386,170 @@ export function queue(
     }
   }
   return shown;
+}
+
+/** One move of a training line. */
+export interface TrainingStep {
+  san: string;
+  uci: string;
+  /** The position before the move (full FEN). */
+  fen: string;
+  /** A move of mine, or the opponent's. */
+  mine: boolean;
+  /**
+   * Asked: a move of mine due for review today, or new (shown first, then played). Null: played for
+   * me, the opponent's moves and mine not due.
+   */
+  ask: 'due' | 'new' | null;
+  /** The asked move's card, to record the answer. */
+  cardId: string | null;
+  comment: string | null;
+  /** My other moves prepared here (UCI): not wrong, but not the move asked. */
+  alternatives: string[];
+}
+
+/** A line of a repertoire from the first move to the last move it asks. */
+export interface TrainingLine {
+  repertoire: { id: string; name: string; color: Color };
+  steps: TrainingStep[];
+}
+
+/** A day's session: repertoire lines, then saved positions. */
+export interface TrainingSession {
+  lines: TrainingLine[];
+  positions: PositionCardDetail[];
+}
+
+/**
+ * The session for now. My moves due today and the day's new ones are asked inside lines played from
+ * the first move: the opponent's moves and my moves not due are played for me, so every question
+ * comes with its line. Each line follows the branches holding the most moves still to ask, and ends
+ * at its last asked move; a move is asked once a session (missed ones come back at its end, on the
+ * page). New moves are taken a whole line at a time, must-know lines first, and share the day's new
+ * slots with new positions, turn about.
+ */
+export function trainingSession(
+  db: Db,
+  options: { now?: Date; newPerDay?: number; repertoireId?: string; type?: 'repertoire_move' | 'saved_position' } = {},
+): TrainingSession {
+  const now = options.now ?? new Date();
+  syncCards(db, now);
+  const seen = newSeenToday(db, now);
+  const newLeft = Math.max(0, (options.newPerDay ?? 20) - seen);
+  const moveCards = options.type === 'saved_position' ? [] : activeCards(db, { repertoireId: options.repertoireId, type: 'repertoire_move' });
+  const withPositions = options.type !== 'repertoire_move' && !options.repertoireId;
+  const freshPositions = withPositions ? activeCards(db, { type: 'saved_position' }).filter((c) => c.state === 0).length : 0;
+  const freshMoves = moveCards.filter((c) => c.state === 0).length;
+  // The day's new slots, moves and positions turn about.
+  let forMoves = 0;
+  let forPositions = 0;
+  let left = newLeft;
+  while (left > 0 && (forMoves < freshMoves || forPositions < freshPositions)) {
+    if (forMoves < freshMoves) {
+      forMoves += 1;
+      left -= 1;
+    }
+    if (left > 0 && forPositions < freshPositions) {
+      forPositions += 1;
+      left -= 1;
+    }
+  }
+  const lines = trainingLines(db, moveCards, now, forMoves);
+  const newAsked = lines.reduce((n, l) => n + l.steps.filter((s) => s.ask === 'new').length, 0);
+  // Slots the moves did not fill go to positions.
+  const positionSlots = Math.min(freshPositions, newLeft - newAsked);
+  const positionCards = withPositions
+    ? queue(db, { now, type: 'saved_position', newPerDay: seen + positionSlots }).filter((c): c is PositionCardDetail => c.kind === 'saved_position')
+    : [];
+  return { lines, positions: positionCards };
+}
+
+function trainingLines(db: Db, cards: CardRow[], now: Date, newQuota: number): TrainingLine[] {
+  const repertoireOf = detailer(db).repertoireOf;
+  const lines: TrainingLine[] = [];
+  let quota = newQuota;
+  for (const info of listRepertoires(db)) {
+    const mine = cards.filter((c) => repertoireOf(c) === info.id);
+    if (!mine.length) continue;
+    const cardByEdge = new Map(mine.map((c) => [c.targetId, c]));
+    const roots = repertoireTree(getEdges(db, info.id));
+    const asked = new Map<string, 'due' | 'new'>();
+    for (const c of mine) if (isDue(c, now)) asked.set(c.targetId, 'due');
+    // New moves a line at a time: depth first, the first prepared reply first, must-know lines before
+    // nice-to-know ones.
+    const takeNew = (nodes: RepTreeNode[], nice: boolean, niceAbove: boolean) => {
+      for (const n of nodes) {
+        if (quota <= 0) return;
+        const isNice = niceAbove || n.edge.priority === 'nice';
+        if (isNice && !nice) continue;
+        const card = cardByEdge.get(n.edge.id);
+        if (card && card.state === 0 && isNice === nice && !asked.has(n.edge.id)) {
+          asked.set(n.edge.id, 'new');
+          quota -= 1;
+        }
+        if (!n.transposition) takeNew(n.children, nice, isNice);
+      }
+    };
+    takeNew(roots, false, false);
+    takeNew(roots, true, false);
+
+    // Only moves the tree reaches can be asked (a move cut off from the start has no line).
+    const inTree = new Set<string>();
+    const walk = (nodes: RepTreeNode[]) => {
+      for (const n of nodes) {
+        inTree.add(n.edge.id);
+        if (!n.transposition) walk(n.children);
+      }
+    };
+    walk(roots);
+    const open = new Set([...asked.keys()].filter((id) => inTree.has(id)));
+
+    while (open.size) {
+      // How many moves still to ask each branch holds.
+      const holds = new Map<RepTreeNode, number>();
+      const count = (n: RepTreeNode): number => {
+        const own = open.has(n.edge.id) ? 1 : 0;
+        const total = own + (n.transposition ? 0 : n.children.reduce((sum, c) => sum + count(c), 0));
+        holds.set(n, total);
+        return total;
+      };
+      roots.forEach(count);
+      const steps: TrainingStep[] = [];
+      let level = roots;
+      let fen = START_FEN;
+      let lastAsked = -1;
+      for (;;) {
+        const candidates = level.filter((n) => holds.get(n)! > 0);
+        if (!candidates.length) break;
+        // The branch with the most to ask; on a tie my main move, else the reply listed first.
+        const next = candidates.reduce((best, n) =>
+          holds.get(n)! > holds.get(best)! || (holds.get(n) === holds.get(best) && n.edge.isMain && !best.edge.isMain) ? n : best,
+        );
+        const e = next.edge;
+        const ask = open.has(e.id) ? asked.get(e.id)! : null;
+        steps.push({
+          san: e.san,
+          uci: e.uci,
+          fen,
+          mine: e.isMyMove,
+          ask,
+          cardId: ask ? cardByEdge.get(e.id)!.id : null,
+          comment: e.comment,
+          alternatives: e.isMyMove ? level.filter((n) => n !== next && n.edge.isMyMove).map((n) => n.edge.uci) : [],
+        });
+        if (ask) {
+          open.delete(e.id);
+          lastAsked = steps.length - 1;
+        }
+        fen = next.fen;
+        if (next.transposition) break;
+        level = next.children;
+      }
+      if (lastAsked < 0) break;
+      lines.push({ repertoire: { id: info.id, name: info.name, color: info.color }, steps: steps.slice(0, lastAsked + 1) });
+    }
+  }
+  return lines;
 }
 
 export const RATINGS = { again: Rating.Again, hard: Rating.Hard, good: Rating.Good, easy: Rating.Easy } as const;

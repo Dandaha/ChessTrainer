@@ -91,10 +91,10 @@ describe('the concepts library', () => {
     const resting = createSavedPosition(db, { fen: LUCENA, title: 'Resting', inTraining: true });
     for (const s of [drilled, binned, resting]) linkConcept(db, fork.id, 'saved_position', { id: s.id });
     linkConcept(db, fork.id, 'position', { fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1' });
-    // Pin: a repertoire move of mine.
+    // Pin: a repertoire move of mine (not the first: 1.e4 is never asked, so never due).
     const rep = createRepertoire(db, { name: 'W', color: 'white' });
-    addLine(db, rep, 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', ['e4']);
-    const [edge] = getEdges(db, rep);
+    addLine(db, rep, 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', ['e4', 'e5', 'Nf3']);
+    const edge = getEdges(db, rep).find((e) => e.san === 'Nf3');
     linkConcept(db, pin.id, 'repertoire_move', { id: edge!.id });
 
     // Every card reviewed before and up yesterday; then one saved position goes to the trash and one

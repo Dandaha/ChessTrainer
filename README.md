@@ -148,11 +148,20 @@ database path.
   arrow. Stockfish runs at below-normal priority with all cores but two and 256 MB of hash,
   stops searching as soon as the panel is off, and the process quits after two idle
   minutes. Results are kept in `engine_cache`, so a position is never analysed twice.
-- **Training** uses FSRS spaced repetition. Every main-line move of yours in a repertoire is
-  a card: the app plays the line up to it and you find your move (a sideline of yours counts
-  as *Hard*). Saved positions join when you tick *In training*: you play the move and it is
-  checked against your written answer and against Stockfish (within half a pawn of the best
-  move counts). Grade with **1–4** or **Enter**. New cards are introduced 20 a day.
+- **Training** uses FSRS spaced repetition, one schedule per main-line move of yours, and
+  trains them in lines, as Chessable does. A session plays each line from the first move:
+  the opponent's moves, and yours that are not due, are played for you (your first move as
+  White is never asked), and it stops at the moves that are due today or new. A new move is
+  shown with an arrow and its comment and you play it; a due move you find yourself. There
+  are no grading buttons: right is Good, right after a **Hint** (H) is Hard, wrong or
+  **Show answer** (S) is Again, and then the move is shown, you play it, and the line comes
+  back at the end of the session (twice at most). Another move of yours prepared there, or a
+  move that transposes into the repertoire, is not counted wrong. New moves come a whole line
+  at a time, must-know lines first, 20 a day shared with new positions. Saved positions
+  follow the lines once you tick *In training*: you play the move and it is checked against
+  your written answer and against Stockfish (within half a pawn of the best move counts),
+  graded by the result, then **Next** (Enter). **Esc** stops the session, which keeps every
+  answer given.
 - **Home** shows today's queue ("3 repertoire cards and 2 positions due today, plus 8 new");
   the Training screen also shows reviews per day, accuracy per repertoire and the weakest
   lines.
