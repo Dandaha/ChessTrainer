@@ -8,11 +8,12 @@ import { paletteSources } from '../components/CommandPalette.tsx';
 import { ConceptPicker } from '../components/ConceptPicker.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { MiniBoard } from '../components/MiniBoard.tsx';
-import { Empty, PageHeader, buttonClass, dangerClass, inputClass, primaryClass } from '../components/ui.tsx';
+import { Empty, PageHeader, buttonClass, dangerClass, headerButtonClass, headerPrimaryClass, inputClass, primaryClass } from '../components/ui.tsx';
 import { navigate, setLeaveGuard, useRoute } from '../router.ts';
 import { useAskText } from '../components/AskText.tsx';
 import { undoToast, useWorkspace } from '../workspace.tsx';
 import { ConceptsSidebar } from './ConceptsSidebar.tsx';
+import { Icon } from '../components/icons.tsx';
 
 // Concepts are found from Ctrl+K too.
 paletteSources.push(async (q) =>
@@ -97,14 +98,16 @@ export function ConceptsScreen() {
         {missingStarters > 0 && (
           <button
             type="button"
-            className={buttonClass}
+            className={headerButtonClass}
             title="The chess concepts that come with the app, from forks to the Lucena position: adds any your library does not have. Your own concepts are left as they are."
             onClick={() => void addStarters()}
           >
+            <Icon name="import" size={16} />
             Add {missingStarters} missing starter concept{missingStarters === 1 ? '' : 's'}
           </button>
         )}
-        <button type="button" className={primaryClass} onClick={() => void create()}>
+        <button type="button" className={headerPrimaryClass} onClick={() => void create()}>
+          <Icon name="plus" size={16} />
           New concept
         </button>
       </PageHeader>

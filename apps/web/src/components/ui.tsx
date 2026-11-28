@@ -9,16 +9,57 @@ export const primaryClass =
   'rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40';
 export const dangerClass = 'rounded-md border border-line px-3 py-1.5 text-sm text-danger hover:bg-surface-2 disabled:opacity-40';
 
+/**
+ * A screen header's buttons, flat as the board's toolbar: an icon and a word, a background only under
+ * the pointer; the one main action filled; small actions as a bare icon.
+ */
+export const headerButtonClass =
+  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-text transition-colors hover:bg-surface-2 active:bg-line/60 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent [&>svg]:text-muted';
+export const headerPrimaryClass =
+  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent transition-colors hover:bg-accent/90 active:bg-accent/80 disabled:cursor-default disabled:opacity-40';
+export const headerIconClass =
+  'grid h-8 w-8 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-text aria-expanded:bg-surface-2 aria-expanded:text-text';
+
 /** A screen's header: its title (the open set or collection, named whole), small actions on it beside
  * the title, and the screen's buttons on the right. */
-export function PageHeader({ title, titleActions, children }: { title: string; titleActions?: ReactNode; children?: ReactNode }) {
+export function PageHeader({
+  title,
+  context,
+  titleActions,
+  children,
+}: {
+  title: string;
+  /** What of the screen is open, after the title as in a path ("Repertoire / London"), e.g. a picker. */
+  context?: ReactNode;
+  titleActions?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     // One height on every screen (taller only when its buttons wrap), so the title never jumps.
     <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-line bg-surface px-5 py-2">
       <h1 className="min-w-0 text-lg font-semibold tracking-tight [overflow-wrap:anywhere]">{title}</h1>
+      {context && (
+        <div className="-ml-1 flex min-w-0 items-center gap-1">
+          <span aria-hidden className="text-lg font-light text-muted/60">
+            /
+          </span>
+          {context}
+        </div>
+      )}
       {titleActions && <div className="flex gap-3 text-xs">{titleActions}</div>}
       <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>
     </header>
+  );
+}
+
+/** The side a repertoire is for, as a small disc, white or black in either theme. */
+export function SideDot({ color }: { color: 'white' | 'black' }) {
+  return (
+    <span
+      aria-hidden
+      title={color === 'white' ? 'White' : 'Black'}
+      className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ${color === 'white' ? 'bg-[#f7f5f0] ring-black/35' : 'bg-[#26241f] ring-white/30'}`}
+    />
   );
 }
 

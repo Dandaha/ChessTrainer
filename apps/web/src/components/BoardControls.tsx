@@ -1,7 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { type BoardPrefs, useBoardPrefs, writeBoardPref } from '../storage.ts';
 import { Icon, type IconName } from './icons.tsx';
-import { Toggle } from './ui.tsx';
+import { Toggle, headerIconClass } from './ui.tsx';
 
 /**
  * The small controls around a board: the move buttons under it (start, back, forward, end), and a
@@ -190,14 +190,7 @@ export function InfoTip({ children, label = 'How this works' }: { children: Reac
 
 /** "⋯": the actions a screen needs now and then, in a menu instead of a row of buttons. */
 export function MoreMenu({ label = 'More', items }: { label?: string; items: MenuItem[] }) {
-  return (
-    <Menu
-      label={label}
-      trigger={<Icon name="more" size={18} />}
-      triggerClassName="grid h-[34px] w-9 place-items-center rounded-md border border-line bg-surface hover:bg-surface-2"
-      items={items}
-    />
-  );
+  return <Menu label={label} trigger={<Icon name="more" size={18} />} triggerClassName={headerIconClass} items={items} />;
 }
 
 export interface MenuItem {
@@ -207,15 +200,26 @@ export interface MenuItem {
   disabled?: boolean;
   /** A choice rather than an action: the chosen one is ticked. */
   checked?: boolean;
+  /** A small mark before the label (a colour, an icon). */
+  icon?: ReactNode;
+  /** A figure at the end, muted (a count). */
+  hint?: string;
+  /** A line above it, to set it apart from the items before. */
+  divider?: boolean;
 }
 
-/** A button opening a short list of actions, or of choices when the items say which is chosen. */
+/**
+ * A button opening a short list of actions, or of choices when the items say which is chosen. Opened,
+ * the chosen item (else the first) has the focus, the arrow keys, Home and End move it, and Escape
+ * closes the list and goes back to the button.
+ */
 export function Menu({
   label,
   trigger,
   triggerClassName,
   items,
   heading,
+  align = 'right',
   className = 'relative',
 }: {
   /** Where the button sits (its box holds the menu, so it must be positioned). */
@@ -227,11 +231,18 @@ export function Menu({
   items: MenuItem[];
   /** A caption over the items, e.g. "Sort by". */
   heading?: string;
+  /** Which edge of the button the list lines up with. */
+  align?: 'left' | 'right';
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const choices = () => [...(panel.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
   useEffect(() => {
     if (!open) return;
+    const list = choices();
+    (list.find((b) => b.getAttribute('aria-checked') === 'true') ?? list[0])?.focus();
     const away = (event: PointerEvent) => {
       if (!box.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -239,6 +250,7 @@ export function Menu({
       if (event.key === 'Escape') {
         event.stopPropagation();
         setOpen(false);
+        button.current?.focus();
       }
     };
     document.addEventListener('pointerdown', away);
@@ -248,9 +260,26 @@ export function Menu({
       window.removeEventListener('keydown', key, true);
     };
   }, [open]);
+  const move = (event: React.KeyboardEvent) => {
+    const list = choices();
+    if (!list.length) return;
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    const to =
+      event.key === 'ArrowDown' ? (at + 1) % list.length
+      : event.key === 'ArrowUp' ? (at - 1 + list.length) % list.length
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? list.length - 1
+      : null;
+    if (to === null) return;
+    // The screen's own keys (the board's arrows) stay out of it while the list is open.
+    event.preventDefault();
+    event.stopPropagation();
+    list[to]!.focus();
+  };
   return (
     <div ref={box} className={className}>
       <button
+        ref={button}
         type="button"
         aria-label={label}
         title={label}
@@ -263,29 +292,37 @@ export function Menu({
       </button>
       {open && (
         <div
+          ref={panel}
           role="menu"
           aria-label={heading ?? label}
-          className="pop-in absolute top-full right-0 z-40 mt-1 min-w-44 origin-top-right rounded-xl border border-line bg-surface p-1 text-sm shadow-panel"
+          onKeyDown={move}
+          className={`pop-in absolute top-full z-40 mt-1 max-h-[70vh] w-max max-w-[min(22rem,90vw)] min-w-44 overflow-y-auto rounded-xl border border-line bg-surface p-1 text-sm shadow-panel ${
+            align === 'left' ? 'left-0 origin-top-left' : 'right-0 origin-top-right'
+          }`}
         >
           {heading && <p className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-muted">{heading}</p>}
           {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
-              aria-checked={item.checked}
-              disabled={item.disabled}
-              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-surface-2 disabled:opacity-40 ${item.danger ? 'text-danger' : ''}`}
-              onClick={() => {
-                setOpen(false);
-                item.onSelect();
-              }}
-            >
-              {item.checked !== undefined && (
-                <span className="grid w-3.5 place-items-center text-accent">{item.checked && <Icon name="check" size={14} />}</span>
-              )}
-              {item.label}
-            </button>
+            <div key={item.label}>
+              {item.divider && <div role="separator" className="mx-1 my-1 h-px bg-line" />}
+              <button
+                type="button"
+                role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                aria-checked={item.checked}
+                disabled={item.disabled}
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left whitespace-nowrap outline-none hover:bg-surface-2 focus-visible:bg-surface-2 disabled:opacity-40 ${item.danger ? 'text-danger' : ''}`}
+                onClick={() => {
+                  setOpen(false);
+                  item.onSelect();
+                }}
+              >
+                {item.checked !== undefined && (
+                  <span className="grid w-3.5 shrink-0 place-items-center text-accent">{item.checked && <Icon name="check" size={14} />}</span>
+                )}
+                {item.icon}
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.hint && <span className="shrink-0 pl-3 text-xs tabular-nums text-muted">{item.hint}</span>}
+              </button>
+            </div>
           ))}
         </div>
       )}

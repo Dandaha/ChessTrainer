@@ -24,7 +24,19 @@ import { type RepertoireSummary, api } from '../api.ts';
 import { Board, type DrawShape } from '../Board.tsx';
 import { Modal, dialogOpen } from '../Dialogs.tsx';
 import { LinkedConcepts } from '../components/ConceptPicker.tsx';
-import { Empty, FileButton, PageHeader, Toggle, buttonClass, dangerClass, inputClass, primaryClass } from '../components/ui.tsx';
+import {
+  Empty,
+  FileButton,
+  PageHeader,
+  SideDot,
+  Toggle,
+  buttonClass,
+  dangerClass,
+  headerButtonClass,
+  headerPrimaryClass,
+  inputClass,
+  primaryClass,
+} from '../components/ui.tsx';
 import { readTextFile } from '../files.ts';
 import { download, safeFileName } from '../pieces.ts';
 import { navigate, useRoute } from '../router.ts';
@@ -32,7 +44,7 @@ import { undoToast, useWorkspace } from '../workspace.tsx';
 import { useAskText, useConfirm } from '../components/AskText.tsx';
 import { NagButtons } from '../AnnotationPanel.tsx';
 import { EnginePanel, EvalBar } from '../components/EnginePanel.tsx';
-import { BoardTools, MoreMenu, MoveNav } from '../components/BoardControls.tsx';
+import { BoardTools, Menu, MoreMenu, MoveNav } from '../components/BoardControls.tsx';
 import { useMediaQuery } from '../useMediaQuery.ts';
 import { Icon } from '../components/icons.tsx';
 import { useEngine } from '../useEngine.ts';
@@ -454,30 +466,48 @@ export function RepertoireScreen() {
 
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="Repertoire">
-        <select
-          aria-label="Repertoire"
-          className={`${inputClass} max-w-64`}
-          value={id}
-          onChange={(e) => {
-            select(null);
-            navigate(`repertoire/${e.target.value}`);
-            // The arrow keys go back to the tree, not to the next repertoire.
-            e.currentTarget.blur();
-          }}
-        >
-          {list?.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.color === 'white' ? '♔' : '♚'} {r.name} ({r.moves})
-            </option>
-          ))}
-        </select>
-        <button type="button" className={buttonClass} onClick={() => setDialog('gaps')} disabled={!edges.length}>
+      <PageHeader
+        title="Repertoire"
+        context={
+          // Which repertoire is open, as part of the title; the others, and a new one, in its menu.
+          <Menu
+            label={repertoire ? `Repertoire: ${repertoire.name} (${repertoire.color === 'white' ? 'White' : 'Black'}), switch to another` : 'Switch repertoire'}
+            heading="Repertoires"
+            align="left"
+            className="relative min-w-0"
+            triggerClassName="inline-flex h-8 min-w-0 max-w-72 items-center gap-2 rounded-lg px-2 text-[15px] font-medium transition-colors hover:bg-surface-2 aria-expanded:bg-surface-2"
+            trigger={
+              <>
+                {repertoire && <SideDot color={repertoire.color} />}
+                <span className="min-w-0 truncate">{repertoire?.name ?? '…'}</span>
+                {repertoire && <span className="shrink-0 text-xs font-normal tabular-nums text-muted">{repertoire.moves}</span>}
+                <Icon name="down" size={14} className="text-muted" />
+              </>
+            }
+            items={[
+              ...(list ?? []).map((r) => ({
+                label: r.name,
+                icon: <SideDot color={r.color} />,
+                hint: `${r.moves}`,
+                checked: r.id === id,
+                onSelect: () => {
+                  if (r.id === id) return;
+                  select(null);
+                  navigate(`repertoire/${r.id}`);
+                },
+              })),
+              { label: 'New repertoire…', icon: <Icon name="plus" size={14} className="text-muted" />, divider: true, onSelect: () => setDialog('new') },
+            ]}
+          />
+        }
+      >
+        <button type="button" className={headerButtonClass} onClick={() => setDialog('gaps')} disabled={!edges.length}>
+          <Icon name="search" size={16} />
           Find gaps
         </button>
         <button
           type="button"
-          className={buttonClass}
+          className={headerButtonClass}
           disabled={!edges.length}
           title={selected ? 'Play the line to the selected move, then on from there' : 'Whole lines from the first move, as practice'}
           onClick={() => {
@@ -485,9 +515,11 @@ export function RepertoireScreen() {
             navigate(`training?drill=${id}${line.length ? `&line=${encodeURIComponent(line.join(','))}` : ''}`);
           }}
         >
+          <Icon name="training" size={16} />
           Drill line
         </button>
-        <button type="button" className={primaryClass} onClick={() => navigate(`training?repertoire=${id}`)} disabled={!edges.length}>
+        <button type="button" className={headerPrimaryClass} onClick={() => navigate(`training?repertoire=${id}`)} disabled={!edges.length}>
+          <Icon name="play" size={14} />
           Train
         </button>
         {/* Now and then: in a menu, so the header stays one row. */}

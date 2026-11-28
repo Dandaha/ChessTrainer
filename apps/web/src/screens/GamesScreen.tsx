@@ -2,7 +2,20 @@ import { formatTimeControl } from '@chess/chess-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type CollectionSummary, type GameSort, type GameSummary, type ImportProgress, type ImportReport, api } from '../api.ts';
 import { Modal } from '../Dialogs.tsx';
-import { Empty, FileButton, PageHeader, Pager, SideHeading, SideList, buttonClass, dangerClass, inputClass, primaryClass } from '../components/ui.tsx';
+import {
+  Empty,
+  FileButton,
+  PageHeader,
+  Pager,
+  SideHeading,
+  SideList,
+  buttonClass,
+  dangerClass,
+  headerButtonClass,
+  headerPrimaryClass,
+  inputClass,
+  primaryClass,
+} from '../components/ui.tsx';
 import { undoToast, useWorkspace } from '../workspace.tsx';
 import { navigate, useRoute } from '../router.ts';
 import { useAskText } from '../components/AskText.tsx';
@@ -10,6 +23,7 @@ import { readTextFile } from '../files.ts';
 import { download, safeFileName } from '../pieces.ts';
 import { readSessionView, writeSessionView } from '../storage.ts';
 import { OUTCOME_CLASS, formatPgnDate, myOutcome } from '../gameText.ts';
+import { Icon } from '../components/icons.tsx';
 
 const LIMIT = 50;
 /** A name kept apart from the text around it, whatever its writing direction (Hebrew, Arabic). */
@@ -342,7 +356,7 @@ export function GamesScreen() {
       >
         <button
           type="button"
-          className={buttonClass}
+          className={headerButtonClass}
           disabled={!data?.total}
           title="All the games listed, on every page, as one PGN file"
           onClick={async () => {
@@ -360,12 +374,15 @@ export function GamesScreen() {
             }
           }}
         >
+          <Icon name="export" size={16} />
           Export PGN{data?.total ? ` (${count(data.total)})` : ''}
         </button>
-        <button type="button" className={buttonClass} onClick={() => setFindingDuplicates(true)} title="Games that are in the whole library more than once">
+        <button type="button" className={headerButtonClass} onClick={() => setFindingDuplicates(true)} title="Games that are in the whole library more than once">
+          <Icon name="copy" size={16} />
           Find duplicates
         </button>
-        <button type="button" className={primaryClass} onClick={() => setImporting('pgn')}>
+        <button type="button" className={headerPrimaryClass} onClick={() => setImporting('pgn')}>
+          <Icon name="import" size={16} />
           Import games
         </button>
       </PageHeader>

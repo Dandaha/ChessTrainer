@@ -3,7 +3,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type PositionCategory, type PositionSetSummary, type SavedPosition, api } from '../api.ts';
 import { MiniBoard } from '../components/MiniBoard.tsx';
 import { CategoryList, CategorySelect } from '../components/CategorySelect.tsx';
-import { Empty, PageHeader, Pager, SideHeading, SideList, Toggle, buttonClass, dangerClass, inputClass, primaryClass } from '../components/ui.tsx';
+import {
+  Empty,
+  PageHeader,
+  Pager,
+  SideHeading,
+  SideList,
+  Toggle,
+  buttonClass,
+  dangerClass,
+  headerButtonClass,
+  headerPrimaryClass,
+  inputClass,
+  primaryClass,
+} from '../components/ui.tsx';
 import { savedToPgn } from '../exporters.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { LinkedConcepts } from '../components/ConceptPicker.tsx';
@@ -16,6 +29,7 @@ import { dialogOpen } from '../Dialogs.tsx';
 import { isTyping } from './BoardScreen.tsx';
 import { SavePositionDialog } from '../components/SavePositionDialog.tsx';
 import { OpeningLabel, useOpenings } from '../openings.tsx';
+import { Icon } from '../components/icons.tsx';
 
 const LIMIT = 60;
 
@@ -184,35 +198,40 @@ export function PositionsScreen() {
       >
         <button
           type="button"
-          className={currentSet && data && data.total > 0 ? buttonClass : primaryClass}
+          className={currentSet && data && data.total > 0 ? headerButtonClass : headerPrimaryClass}
           onClick={() => setSetup({ fen: START_FEN, step: 'board', detailsOpened: false })}
           title={currentSet ? `Set up a position and save it in “${currentSet.name}”` : 'Set up a position on a board and save it'}
         >
+          <Icon name="plus" size={16} />
           New position
         </button>
         {currentSet && data && data.total > 0 && (
           <>
-            <button type="button" className={primaryClass} onClick={() => navigate(`present/${currentSet.id}`)}>
+            <button type="button" className={headerPrimaryClass} onClick={() => navigate(`present/${currentSet.id}`)}>
+              <Icon name="present" size={16} />
               Present
             </button>
             <button
               type="button"
-              className={buttonClass}
+              className={headerButtonClass}
               onClick={() => navigate(`training?set=${currentSet.id}`)}
               title="Solve the set's positions one by one, as practice: your review schedule is not changed"
             >
+              <Icon name="training" size={16} />
               Solve
             </button>
-            <button type="button" className={buttonClass} onClick={() => navigate(`print/${currentSet.id}`)}>
+            <button type="button" className={headerButtonClass} onClick={() => navigate(`print/${currentSet.id}`)}>
+              <Icon name="print" size={16} />
               Print worksheet
             </button>
             <button
               type="button"
-              className={buttonClass}
+              className={headerButtonClass}
               onClick={() =>
                 download(new Blob([savedToPgn(data.positions)], { type: 'application/x-chess-pgn' }), `${safeFileName(currentSet.name)}.pgn`)
               }
             >
+              <Icon name="export" size={16} />
               Export PGN
             </button>
           </>
