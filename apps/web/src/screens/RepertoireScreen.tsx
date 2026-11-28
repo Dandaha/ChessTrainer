@@ -223,6 +223,18 @@ export function RepertoireScreen() {
   // The board turned round (F, or the flip button): the repertoire's side at the top.
   const [flipped, setFlipped] = useState(false);
   const boardArea = useRef<HTMLDivElement>(null);
+  // The board's row (eval bar, board, tools) as wide as it is drawn, so what sits under it lines up
+  // with its edges whatever size the window gives it.
+  const [boardWidth, setBoardWidth] = useState<number | null>(null);
+  const rowWatch = useRef<ResizeObserver | null>(null);
+  // A callback ref: watched from when the row appears to when it goes, not again on every render.
+  const boardRow = useCallback((row: HTMLDivElement | null) => {
+    rowWatch.current?.disconnect();
+    rowWatch.current = null;
+    if (!row || typeof ResizeObserver === 'undefined') return;
+    rowWatch.current = new ResizeObserver(() => setBoardWidth(Math.round(row.getBoundingClientRect().width)));
+    rowWatch.current.observe(row);
+  }, []);
   // Wide windows have room for the move editor in a column of its own, right of the board.
   const wide = useMediaQuery('(min-width: 1536px)');
   const engineOn = showLines || showBest;
@@ -431,15 +443,15 @@ export function RepertoireScreen() {
   ];
   const firstSeen = current?.transposition ? findNode(tree, (n) => n.edge.toKey === current.edge.toKey && !n.transposition) : undefined;
 
-  // The selected move's marks, comment and concepts: a column right of the board on a wide window,
-  // under the moves otherwise. One editor either way.
+  // The selected move's marks, comment and concepts: a strip under the board on a wide window, under
+  // the moves otherwise. One editor either way.
   const editor = current ? (
   <MoveEditor
                   key={current.edge.id}
                   node={current}
                   onChanged={reload}
                   cut={movesCutBy(edges, current.edge.id).length - 1}
-                compact={!wide}
+                  layout={wide ? 'strip' : 'compact'}
                   onDeleted={(n) => {
                     ws.toast(`Deleted ${n} move${n === 1 ? '' : 's'}.`);
                     // The place stays: the move before the deleted one.
@@ -674,10 +686,13 @@ export function RepertoireScreen() {
 
         {/* The board, with its tools beside it and the moves under it; it fills what the columns leave. */}
         <div ref={boardArea} className="repertoire-board flex min-w-0 flex-1 flex-col items-center gap-2 bg-bg md:h-full">
-          <OpeningLabel opening={selected ? openingOf.get(selected) : null} className="w-full shrink-0 truncate text-center text-xs" />
+          {/* The line is there with no opening named too, so the board does not move when one is. */}
+          <div className="flex h-4 w-full shrink-0 justify-center text-xs leading-4">
+            <OpeningLabel opening={selected ? openingOf.get(selected) : null} className="min-w-0 truncate" />
+          </div>
           <div className="board-fit flex w-full justify-center md:min-h-[16rem] md:flex-1">
             {/* As tall as the board, so the eval bar beside it is too. */}
-            <div className="flex h-fit w-full justify-center gap-2 md:w-auto">
+            <div ref={boardRow} className="flex h-fit w-full justify-center gap-2 md:w-auto">
               {/* No bar for an engine that could not start: an empty bar would read as an even position. */}
               {engineOn && !engine.error && (barLine || !threatFen) && <EvalBar line={barLine} flipped={(color === 'black') !== flipped} />}
               <Board
@@ -691,7 +706,7 @@ export function RepertoireScreen() {
               <BoardTools onFlip={() => setFlipped((on) => !on)} fullScreen={boardArea} />
             </div>
           </div>
-          <div className="w-full max-w-xl shrink-0 space-y-2 text-sm">
+          <div className={`w-full shrink-0 space-y-2 text-sm ${wide ? 'max-w-full' : 'max-w-xl'}`} style={wide && boardWidth ? { width: boardWidth } : undefined}>
             <div className="flex items-center gap-2">
               <MoveNav onStart={() => select(null)} onBack={stepBack} onForward={stepForward} onEnd={toEnd} />
               <input
@@ -752,10 +767,18 @@ export function RepertoireScreen() {
               </p>
             )}
           </div>
+          {/* Wide: the selected move's marks, comment and concepts under it all. The strip keeps its
+              height with no move selected, so the board does not grow and shrink as moves are picked. */}
+          {wide && (
+            <div className="@container w-full max-w-full shrink-0" style={boardWidth ? { width: boardWidth } : undefined}>
+              {editor ?? (
+                <div className={`grid place-items-center rounded-xl border border-dashed border-line px-6 text-center text-sm text-muted ${STRIP_HEIGHT}`}>
+                  Pick a move in the list or on the board to mark it, comment on it or link a concept.
+                </div>
+              )}
+            </div>
+          )}
         </div>
-
-        {/* Right, on a wide window: the selected move's marks, comment and concepts. */}
-        {wide && current && <div className="flex min-h-0 w-[20rem] shrink-0 flex-col md:h-full md:overflow-y-auto">{editor}</div>}
       </div>
 
       {dialog === 'new' && (
@@ -832,10 +855,13 @@ function NewRepertoire({ onCreated }: { onCreated(id: string): void }) {
   );
 }
 
+/** The strip under the board: one height for a window width, whatever move is picked. */
+const STRIP_HEIGHT = 'h-[8.75rem] @max-[34rem]:h-[10.75rem]';
+
 function MoveEditor({
   node,
   cut,
-  compact = false,
+  layout,
   onChanged,
   onDeleted,
   onOpenBoard,
@@ -843,8 +869,12 @@ function MoveEditor({
   node: RepTreeNode;
   /** How many moves after this one deleting it takes too: those reached by no other move order. */
   cut: number;
-  /** Under the moves, in a narrow column: the position's marks behind one button, the actions as icons in the top row. */
-  compact?: boolean;
+  /**
+   * Compact: under the moves, in the narrow column, each part on its own row. Strip: under the board,
+   * short and wide, the marks in the top row and the comment beside the concepts. Either way the
+   * position's marks are behind one button and the actions are icons at the end of the top row.
+   */
+  layout: 'compact' | 'strip';
   onChanged(): void;
   onDeleted(n: number): void;
   onOpenBoard(): void;
@@ -892,93 +922,113 @@ function MoveEditor({
     onDeleted(deleted);
   };
   const iconAction = 'grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-text';
+  const strip = layout === 'strip';
 
+  const heading = (
+    <>
+      <span className="font-semibold">{moveLabel(node.ply, e.san)}</span>
+      {/* Whose move it is follows from the repertoire's colour, so it is shown, not chosen. */}
+      <span className="text-xs whitespace-nowrap text-muted">{e.isMyMove ? 'my move' : 'expected reply'}</span>
+      {/* Two buttons rather than a select: a select keeps the focus, and the arrow keys would change it. */}
+      <div role="group" aria-label="Priority" className="inline-flex overflow-hidden rounded-md border border-line text-xs">
+        {(
+          [
+            ['must', 'Must know'],
+            ['nice', 'Nice to know'],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={e.priority === value}
+            className={`px-2 py-1 whitespace-nowrap ${e.priority === value ? 'bg-accent-soft font-semibold text-text' : 'text-muted hover:bg-surface-2'}`}
+            onClick={() => e.priority !== value && void update({ priority: value })}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {!e.isMain &&
+        (e.isMyMove ? (
+          <button type="button" className={buttonClass} onClick={() => void update({ isMain: true })} title="The move you play here; the other becomes your side move">
+            Make main line
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={buttonClass}
+            onClick={() => void update({ isMain: true })}
+            title="List this reply first here; the PGN export writes it as the main line. Replies are trained alike either way."
+          >
+            Move to top
+          </button>
+        ))}
+    </>
+  );
+  const marks = <NagButtons compact="narrow" nags={e.nags} onToggle={(nag) => void update({ nags: toggledNags(e.nags, nag) })} />;
+  const actions = (
+    <span className={strip ? 'contents' : 'ml-auto flex shrink-0 gap-0.5'}>
+      <button type="button" className={iconAction} onClick={onOpenBoard} aria-label="Open on the analysis board" title="The line to this move on the analysis board">
+        <Icon name="board" size={16} />
+      </button>
+      <button
+        type="button"
+        className={`${iconAction} hover:text-danger`}
+        onClick={() => void deleteHere()}
+        aria-label="Delete from here"
+        title="Delete this move, and the moves after it that no other move order reaches"
+      >
+        <Icon name="trash" size={16} />
+      </button>
+    </span>
+  );
+  const comment = (
+    <textarea
+      aria-label="Comment"
+      rows={2}
+      defaultValue={displayComment(e.comment ?? '')}
+      onChange={(ev) => {
+        typed.current = ev.target.value;
+        // Saved a moment after typing stops too, so a reload or closing the app keeps it.
+        window.clearTimeout(pause.current);
+        pause.current = window.setTimeout(() => saveOnLeave.current(), 800);
+      }}
+      onBlur={saveComment}
+      placeholder="Why this move, what to remember…"
+      className={`${inputClass} w-full ${strip ? 'h-full resize-none' : ''}`}
+    />
+  );
+  const concepts = <LinkedConcepts targetType="repertoire_move" targetId={e.id} />;
+
+  if (strip) {
+    return (
+      // One height whatever the move holds, so the board above does not move as moves are picked.
+      <div className={`flex flex-col gap-2 rounded-xl border border-line bg-surface p-3 ${STRIP_HEIGHT}`}>
+        {/* One row while the strip is wide enough; on a narrower one the marks take a second row, and
+            the strip is taller for it at that window size (not per move). */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+          {heading}
+          <span aria-hidden className="mx-1 h-4 w-px bg-line @max-[34rem]:hidden" />
+          {marks}
+        </div>
+        <div className="flex min-h-0 flex-1 gap-2">
+          <div className="min-w-0 flex-1">{comment}</div>
+          <div className="w-56 shrink-0 overflow-y-auto">{concepts}</div>
+          {/* The actions stacked at the end, as the board's tools are beside it. */}
+          <div className="-mr-1 flex shrink-0 flex-col gap-0.5">{actions}</div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="shrink-0 space-y-2 rounded-xl border border-line bg-surface p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold">{moveLabel(node.ply, e.san)}</span>
-        {/* Whose move it is follows from the repertoire's colour, so it is shown, not chosen. */}
-        <span className="text-xs text-muted">{e.isMyMove ? 'my move' : 'expected reply'}</span>
-        {/* Two buttons rather than a select: a select keeps the focus, and the arrow keys would change it. */}
-        <div role="group" aria-label="Priority" className="inline-flex overflow-hidden rounded-md border border-line text-xs">
-          {(
-            [
-              ['must', 'Must know'],
-              ['nice', 'Nice to know'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={e.priority === value}
-              className={`px-2 py-1 ${e.priority === value ? 'bg-accent-soft font-semibold text-text' : 'text-muted hover:bg-surface-2'}`}
-              onClick={() => e.priority !== value && void update({ priority: value })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {!e.isMain &&
-          (e.isMyMove ? (
-            <button type="button" className={buttonClass} onClick={() => void update({ isMain: true })} title="The move you play here; the other becomes your side move">
-              Make main line
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={buttonClass}
-              onClick={() => void update({ isMain: true })}
-              title="List this reply first here; the PGN export writes it as the main line. Replies are trained alike either way."
-            >
-              Move to top
-            </button>
-          ))}
-        {compact && (
-          <span className="ml-auto flex gap-0.5">
-            <button type="button" className={iconAction} onClick={onOpenBoard} aria-label="Open on the analysis board" title="The line to this move on the analysis board">
-              <Icon name="board" size={16} />
-            </button>
-            <button
-              type="button"
-              className={`${iconAction} hover:text-danger`}
-              onClick={() => void deleteHere()}
-              aria-label="Delete from here"
-              title="Delete this move, and the moves after it that no other move order reaches"
-            >
-              <Icon name="trash" size={16} />
-            </button>
-          </span>
-        )}
+        {heading}
+        {actions}
       </div>
-      <NagButtons compact={compact ? 'narrow' : true} nags={e.nags} onToggle={(nag) => void update({ nags: toggledNags(e.nags, nag) })} />
-      <textarea
-        aria-label="Comment"
-        rows={2}
-        defaultValue={displayComment(e.comment ?? '')}
-        onChange={(ev) => {
-          typed.current = ev.target.value;
-          // Saved a moment after typing stops too, so a reload or closing the app keeps it.
-          window.clearTimeout(pause.current);
-          pause.current = window.setTimeout(() => saveOnLeave.current(), 800);
-        }}
-        onBlur={saveComment}
-        placeholder="Why this move, what to remember…"
-        className={`${inputClass} w-full`}
-      />
-      <LinkedConcepts targetType="repertoire_move" targetId={e.id} />
-      <div className={compact ? 'hidden' : 'flex flex-wrap gap-2'}>
-        <button type="button" className={`${buttonClass} whitespace-nowrap`} onClick={onOpenBoard} title="The line to this move on the analysis board">
-          Open on board
-        </button>
-        <button
-          type="button"
-          className={`${dangerClass} whitespace-nowrap`}
-          title="Delete this move, and the moves after it that no other move order reaches"
-          onClick={() => void deleteHere()}
-        >
-          Delete from here
-        </button>
-      </div>
+      {marks}
+      {comment}
+      {concepts}
     </div>
   );
 }
