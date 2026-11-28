@@ -242,7 +242,15 @@ export function BoardScreen({ extraTabs = [] }: { extraTabs?: ExtraTab[] }) {
     { id: 'coach', label: 'Coach', key: 'c' },
     ...extraTabs.map(({ id, label, key }) => ({ id, label, key })),
   ];
-  const toolButton = 'rounded-md px-2.5 py-1.5 text-sm hover:bg-surface-2';
+  const toolButton = 'rounded-md px-2.5 py-1.5 text-sm hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-transparent';
+  // Every move gone, the game itself kept (unlike New): its first position, details and library link.
+  const movesPlayed = (n: MoveNode): number => n.children.reduce((sum, c) => sum + 1 + movesPlayed(c), 0);
+  const clearMoves = () => {
+    const n = movesPlayed(game.root);
+    if (!n) return;
+    g.clearMoves();
+    ws.toast(`Cleared ${n} move${n === 1 ? '' : 's'}.`, false, { label: 'Undo', run: () => g.undo() });
+  };
   const white = getHeader(game, 'White');
   const black = getHeader(game, 'Black');
 
@@ -263,8 +271,17 @@ export function BoardScreen({ extraTabs = [] }: { extraTabs?: ExtraTab[] }) {
           )}
         </span>
         <nav className="ml-auto flex flex-wrap items-center gap-1">
-          <button type="button" className={toolButton} onClick={ws.newGame}>
+          <button type="button" className={toolButton} onClick={ws.newGame} title="A new game from the starting position">
             New
+          </button>
+          <button
+            type="button"
+            className={toolButton}
+            onClick={clearMoves}
+            disabled={!game.root.children.length}
+            title="Take back every move and variation. The position the game starts from and its details stay; Ctrl+Z brings the moves back."
+          >
+            Clear moves
           </button>
           <button type="button" className={toolButton} onClick={() => setDialog('import')} title="Open (O)">
             Open

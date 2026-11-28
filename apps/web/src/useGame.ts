@@ -58,6 +58,11 @@ export interface GameApi {
   /** Plays a move from the current position. Returns false if it is illegal. */
   play(move: MoveInput): boolean;
   deleteFrom(id: string): void;
+  /**
+   * Takes back every move and variation, keeping what the game starts from: its first position (a set
+   * up one too), its details and its opening comment. One step for Ctrl+Z.
+   */
+  clearMoves(): void;
   promote(id: string): void;
   makeMain(id: string): void;
   setCommentText(text: string): void;
@@ -219,6 +224,13 @@ export function useGame(
       const onPath = pathTo(game.root, currentId).some((n) => n.id === id);
       const parent = deleteNode(game.root, id);
       if (onPath && parent) setCurrentId(parent.id);
+      bump();
+    },
+    clearMoves: () => {
+      if (!game.root.children.length) return;
+      snapshot();
+      game.root.children = [];
+      setCurrentId(game.root.id);
       bump();
     },
     promote: (id) => {
