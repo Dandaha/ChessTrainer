@@ -315,91 +315,10 @@ export function BoardScreen({ extraTabs = [] }: { extraTabs?: ExtraTab[] }) {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 md:flex-row md:items-start md:justify-center">
-        <section ref={boardArea} className="analysis-board flex min-w-0 flex-col items-center gap-3 bg-bg md:flex-1 md:items-end">
-          <div className="flex w-full justify-center gap-2 md:justify-end">
-            {/* In threat mode the engine looks at the other side's move: the bar shows the position's own
-                score when it has one, and is hidden rather than shown empty when it has not. */}
-            {engineOn && (!engine.error || end) && (barLine || !threatFen || end) && (
-              // Level with the board, not with the strips above and below it. None for an engine that
-              // could not start: an empty bar would read as an even position.
-              <div className="flex py-6">
-                <EvalBar
-                  line={barLine}
-                  flipped={ws.orientation === 'black'}
-                  decided={end ? (end.kind === 'checkmate' ? end.winner : 'draw') : undefined}
-                />
-              </div>
-            )}
-            <div className="board-column flex min-w-0 flex-col gap-1">
-              <MaterialStrip side={top} material={material[top]} />
-              <Board
-                node={current}
-                orientation={ws.orientation}
-                autoShapes={[...engineShapes, ...coachShapes]}
-                onMove={(from, to, promotion) => {
-                  if (!g.play(promotion ? { from, to, promotion } : { from, to })) g.goTo(current.id);
-                }}
-                onShapes={g.setShapes}
-                onWheelStep={(direction) => (direction < 0 ? g.back() : g.forward())}
-              />
-              <MaterialStrip side={bottom} material={material[bottom]} />
-            </div>
-            {/* Flip, full screen and the board settings, level with the board. */}
-            <div className="flex py-6">
-              <BoardTools onFlip={ws.flip} fullScreen={boardArea} />
-            </div>
-          </div>
-          <div className="flex w-full max-w-[calc(100dvh-16rem)] items-center gap-2">
-            <MoveNav onStart={g.toStart} onBack={g.back} onForward={g.forward} onEnd={g.toEnd} />
-            <input
-              ref={moveInput}
-              aria-label="Type a move"
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') playTyped();
-                if (e.key === 'Escape') e.currentTarget.blur();
-              }}
-              placeholder="Type a move, e.g. Nf3   ( / )"
-              spellCheck={false}
-              autoComplete="off"
-              className="min-w-0 flex-1 rounded-md border border-field bg-surface px-2.5 py-1.5 text-sm outline-none focus:border-accent"
-            />
-          </div>
-          <div className="flex w-full max-w-[calc(100dvh-16rem)] items-center gap-2 text-xs">
-            <input
-              aria-label="FEN"
-              value={fenText ?? current.fen}
-              onChange={(e) => setFenText(e.target.value)}
-              onFocus={(e) => e.currentTarget.select()}
-              onBlur={() => setFenText(null)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void openTypedFen();
-                if (e.key === 'Escape') {
-                  setFenText(null);
-                  e.currentTarget.blur();
-                }
-              }}
-              title="The position as FEN: type or paste one and press Enter to open it"
-              spellCheck={false}
-              autoComplete="off"
-              className="min-w-0 flex-1 rounded-md border border-field bg-surface px-2 py-1 font-mono text-muted outline-none focus:border-accent focus:text-text"
-            />
-            <button type="button" className="rounded-md border border-line px-2 py-1 hover:bg-surface-2" onClick={() => void copyFen()}>
-              Copy FEN
-            </button>
-            <button type="button" className="rounded-md border border-line px-2 py-1 hover:bg-surface-2" onClick={() => setDialog('editor')} title="Set up a position by placing pieces">
-              Set up…
-            </button>
-            <button type="button" className="rounded-md border border-line px-2 py-1 hover:bg-surface-2" onClick={() => setDialog('tags')} title="Players, event, date and the other tags">
-              Tags…
-            </button>
-          </div>
-        </section>
-
-        {/* Beside the board the panel has a fixed height, so it does not jump as moves are added or tabs
-            change; only the move list grows and scrolls, everything else keeps its height. */}
-        <aside className="flex max-h-[calc(100dvh-7rem)] min-h-[24rem] w-full flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-panel md:h-[calc(100dvh-7rem)] md:w-[22rem] md:shrink-0 xl:w-[26rem]">
+        {/* Left of the board, as on the repertoire screen (under it on a narrow window). Its height is
+            fixed, so it does not jump as moves are added or tabs change; only the move list grows and
+            scrolls, everything else keeps its height. */}
+        <aside className="order-last flex max-h-[calc(100dvh-7rem)] min-h-[24rem] w-full flex-col md:order-none overflow-hidden rounded-xl border border-line bg-surface shadow-panel md:h-[calc(100dvh-7rem)] md:w-[22rem] md:shrink-0 xl:w-[26rem]">
           {opening && (
             <div className="shrink-0 truncate border-b border-line px-3 py-1.5 text-xs" aria-label="Opening">
               <OpeningLabel opening={opening} />
@@ -494,6 +413,90 @@ export function BoardScreen({ extraTabs = [] }: { extraTabs?: ExtraTab[] }) {
             {extraTabs.find((t) => t.id === tab)?.render()}
           </div>
         </aside>
+
+        <section ref={boardArea} className="analysis-board flex min-w-0 flex-col items-center gap-3 bg-bg md:flex-1">
+          <div className="flex w-full justify-center gap-2">
+            {/* In threat mode the engine looks at the other side's move: the bar shows the position's own
+                score when it has one, and is hidden rather than shown empty when it has not. */}
+            {engineOn && (!engine.error || end) && (barLine || !threatFen || end) && (
+              // Level with the board, not with the strips above and below it. None for an engine that
+              // could not start: an empty bar would read as an even position.
+              <div className="flex py-6">
+                <EvalBar
+                  line={barLine}
+                  flipped={ws.orientation === 'black'}
+                  decided={end ? (end.kind === 'checkmate' ? end.winner : 'draw') : undefined}
+                />
+              </div>
+            )}
+            <div className="board-column flex min-w-0 flex-col gap-1">
+              <MaterialStrip side={top} material={material[top]} />
+              <Board
+                node={current}
+                orientation={ws.orientation}
+                autoShapes={[...engineShapes, ...coachShapes]}
+                onMove={(from, to, promotion) => {
+                  if (!g.play(promotion ? { from, to, promotion } : { from, to })) g.goTo(current.id);
+                }}
+                onShapes={g.setShapes}
+                onWheelStep={(direction) => (direction < 0 ? g.back() : g.forward())}
+              />
+              <MaterialStrip side={bottom} material={material[bottom]} />
+            </div>
+            {/* Flip, full screen and the board settings, level with the board. */}
+            <div className="flex py-6">
+              <BoardTools onFlip={ws.flip} fullScreen={boardArea} />
+            </div>
+          </div>
+          <div className="flex w-full max-w-[calc(100dvh-16rem)] items-center gap-2">
+            <MoveNav onStart={g.toStart} onBack={g.back} onForward={g.forward} onEnd={g.toEnd} />
+            <input
+              ref={moveInput}
+              aria-label="Type a move"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') playTyped();
+                if (e.key === 'Escape') e.currentTarget.blur();
+              }}
+              placeholder="Type a move, e.g. Nf3   ( / )"
+              spellCheck={false}
+              autoComplete="off"
+              className="min-w-0 flex-1 rounded-md border border-field bg-surface px-2.5 py-1.5 text-sm outline-none focus:border-accent"
+            />
+          </div>
+          <div className="flex w-full max-w-[calc(100dvh-16rem)] items-center gap-2 text-xs">
+            <input
+              aria-label="FEN"
+              value={fenText ?? current.fen}
+              onChange={(e) => setFenText(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              onBlur={() => setFenText(null)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void openTypedFen();
+                if (e.key === 'Escape') {
+                  setFenText(null);
+                  e.currentTarget.blur();
+                }
+              }}
+              title="The position as FEN: type or paste one and press Enter to open it"
+              spellCheck={false}
+              autoComplete="off"
+              className="min-w-0 flex-1 rounded-md border border-field bg-surface px-2 py-1 font-mono text-muted outline-none focus:border-accent focus:text-text"
+            />
+            <button type="button" className="rounded-md border border-line px-2 py-1 hover:bg-surface-2" onClick={() => void copyFen()}>
+              Copy FEN
+            </button>
+            <button type="button" className="rounded-md border border-line px-2 py-1 hover:bg-surface-2" onClick={() => setDialog('editor')} title="Set up a position by placing pieces">
+              Set up…
+            </button>
+            <button type="button" className="rounded-md border border-line px-2 py-1 hover:bg-surface-2" onClick={() => setDialog('tags')} title="Players, event, date and the other tags">
+              Tags…
+            </button>
+          </div>
+        </section>
+
+
       </div>
 
       {menu && (
