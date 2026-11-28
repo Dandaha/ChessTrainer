@@ -5,7 +5,7 @@ import { createSavedPosition, updateSavedPosition, updateSettings } from '../db/
 import { addLine, createRepertoire, getEdges, reachesByMyMove, updateMove } from '../db/repertoire.ts';
 import { engineCache, trainingCards } from '../db/schema.ts';
 import { eq } from 'drizzle-orm';
-import { queue, review, stats, summary, trainingSession } from '../db/training.ts';
+import { queue, review, stats, summary, trainingPrefs, trainingSession } from '../db/training.ts';
 import { buildApp } from '../src/app.ts';
 import { EngineService } from '../src/engineService.ts';
 import { firstAnswerMove } from '../src/routes/engine.ts';
@@ -340,5 +340,39 @@ describe('a training session in lines', () => {
     expect(session.positions.map((p) => p.kind)).toEqual(['saved_position']);
     expect(trainingSession(db, { newPerDay: 3, repertoireId: id }).positions).toEqual([]);
     expect(trainingSession(db, { newPerDay: 3, type: 'saved_position' }).lines).toEqual([]);
+  });
+});
+
+describe('new moves past the day’s number', () => {
+  it('stops at the day’s number, then gives another batch when asked for more', () => {
+    const db = freshDb();
+    const id = createRepertoire(db, { name: 'White', color: 'white' });
+    addLine(db, id, START, ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O']);
+    const now = new Date(2026, 10, 28, 10, 0);
+    // Today's two learned.
+    const first = trainingSession(db, { now, newPerDay: 2 });
+    for (const s of first.lines.flatMap((l) => l.steps.filter((x) => x.cardId))) review(db, s.cardId!, 3, true, now);
+    expect(summary(db, now, 2)).toMatchObject({ newToday: 0, newSeenToday: 2, fresh: 2 });
+    expect(trainingSession(db, { now, newPerDay: 2 }).lines).toEqual([]);
+    // More, on request: the next two, the line played from the start with the two learned played for me.
+    const more = trainingSession(db, { now, newPerDay: 2, more: true });
+    expect(more.lines.map((l) => l.steps.map((s) => (s.ask ? `${s.san}:${s.ask}` : s.san)).join(' '))).toEqual([
+      'e4 e5 Nf3 Nc6 Bb5 a6 Ba4:new Nf6 O-O:new',
+    ]);
+    // Without the pause, the day's counts always offer a batch.
+    expect(summary(db, now, 2, undefined, false).newToday).toBe(2);
+  });
+
+  it('reads the number and the pause from Settings, and checks them', async () => {
+    const db = freshDb();
+    expect(trainingPrefs(db)).toEqual({ newPerDay: 20, pause: true });
+    const app = buildApp(db);
+    expect((await app.inject({ method: 'PUT', url: '/api/settings', payload: { newPerDay: 0 } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/settings', payload: { newPerDay: 5, newPause: false } })).statusCode).toBe(200);
+    expect(trainingPrefs(db)).toEqual({ newPerDay: 5, pause: false });
+    const id = createRepertoire(db, { name: 'Black', color: 'black' });
+    addLine(db, id, START, ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6']);
+    expect((await app.inject({ method: 'GET', url: '/api/training/summary' })).json()).toMatchObject({ newToday: 5, fresh: 5 });
+    await app.close();
   });
 });

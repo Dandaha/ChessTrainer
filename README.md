@@ -157,8 +157,12 @@ database path.
   **Show answer** (S) is Again, and then the move is shown, you play it, and the line comes
   back at the end of the session (twice at most). Another move of yours prepared there, or a
   move that transposes into the repertoire, is not counted wrong. New moves come a whole line
-  at a time, must-know lines first, 20 a day shared with new positions. Saved positions
-  follow the lines once you tick *In training*: you play the move and it is checked against
+  at a time, must-know lines first. The day's number (20 unless set in Settings → Training,
+  shared with new positions) is a checkpoint, not a wall: once it is learned, Training says how
+  many were learned today and asks whether to keep learning, since each new move brings reviews
+  over the coming days; **Learn more** on the overview does the same later in the day, and with
+  *Ask before more* off it goes on without asking. Saved positions follow the lines once you
+  tick *In training*: you play the move and it is checked against
   your written answer and against Stockfish (within half a pawn of the best move counts),
   graded by the result, then **Next** (Enter). **Esc** stops the session, which keeps every
   answer given.

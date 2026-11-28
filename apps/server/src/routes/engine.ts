@@ -2,7 +2,7 @@ import { createGame, playMove } from '@chess/chess-core';
 import { EngineError, scoreValue } from '@chess/chess-tools';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../../db/client.ts';
-import { review, stats, summary, trainingSession } from '../../db/training.ts';
+import { review, stats, summary, trainingPrefs, trainingSession } from '../../db/training.ts';
 import type { EngineService } from '../engineService.ts';
 import { bodies, parseBody } from '../validate.ts';
 
@@ -68,14 +68,17 @@ export function engineRoutes(app: FastifyInstance, db: Db, engines: EngineServic
   });
 
   // Training ---------------------------------------------------------------------
-  const newPerDay = () => 20;
+  app.get('/api/training/summary', async (req) => {
+    const { newPerDay, pause } = trainingPrefs(db);
+    return summary(db, new Date(), newPerDay, (req.query as { repertoireId?: string }).repertoireId || undefined, pause);
+  });
 
-  app.get('/api/training/summary', async (req) => summary(db, new Date(), newPerDay(), (req.query as { repertoireId?: string }).repertoireId || undefined));
-
-  // A session: repertoire lines from the first move, then saved positions.
+  // A session: repertoire lines from the first move, then saved positions. `more`: another batch of new
+  // cards past the day's number (always so with the pause off).
   app.get('/api/training/session', async (req) => {
-    const q = req.query as { repertoireId?: string; type?: 'repertoire_move' | 'saved_position' };
-    return trainingSession(db, { repertoireId: q.repertoireId || undefined, type: q.type, newPerDay: newPerDay() });
+    const q = req.query as { repertoireId?: string; type?: 'repertoire_move' | 'saved_position'; more?: string };
+    const { newPerDay, pause } = trainingPrefs(db);
+    return trainingSession(db, { repertoireId: q.repertoireId || undefined, type: q.type, newPerDay, more: q.more === '1' || !pause });
   });
 
   app.post('/api/training/review', async (req, reply) => {

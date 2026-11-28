@@ -126,6 +126,9 @@ export const bodies = {
     enginePath: z.string().max(1000).nullable().optional(),
     coachQuickModel: z.string().max(100).nullable().optional(),
     coachDeepModel: z.string().max(100).nullable().optional(),
+    // Training: new cards a day before it asks to go on, and whether it asks.
+    newPerDay: z.number().int().min(1).max(500).nullable().optional(),
+    newPause: z.boolean().nullable().optional(),
   }),
   restore: z
     .object({ kind: z.enum(['game', 'saved_position', 'position_set', 'collection', 'repertoire', 'concept']), id: id.optional(), ids: ids.optional() })

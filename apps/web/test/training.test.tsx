@@ -159,3 +159,63 @@ describe('grading saved positions', () => {
     expect((await stats(app)).positions).toMatchObject({ reviews: 1, accuracy: 1 });
   });
 });
+
+describe('new moves past the day’s number', () => {
+  const najdorf = ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6'];
+  async function learnShown() {
+    const heading = await screen.findByText(/^New move: play /, {}, { timeout: 4000 });
+    type(heading.textContent!.replace('New move: play ', ''));
+  }
+
+  it('asks before teaching more once the day’s number is learned, and goes on when told', async () => {
+    const { app } = startServer();
+    await app.inject({ method: 'PUT', url: '/api/settings', payload: { newPerDay: 2 } });
+    const { id } = (await app.inject({ method: 'POST', url: '/api/repertoires', payload: { name: 'Najdorf', color: 'black' } })).json();
+    await app.inject({ method: 'POST', url: `/api/repertoires/${id}/line`, payload: { sans: najdorf } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start training' }));
+    await learnShown();
+    await learnShown();
+
+    // Two learned: the question, not a wall.
+    expect(await screen.findByText('That’s 2 new moves today', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText(/2 more are waiting/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep learning' }));
+    // The same line from the start, the two just learned played for me.
+    await screen.findByText('New move: play cxd4', {}, { timeout: 4000 });
+    expect(screen.getByText('1.e4 c5 2.Nf3 d6 3.d4')).toBeTruthy();
+    await learnShown();
+    await learnShown();
+    // Nothing left to learn: back to the overview.
+    expect(await screen.findByText(/Session done: 1 line, 2 new moves learned\./, {}, { timeout: 4000 })).toBeTruthy();
+    expect((await stats(app)).byRepertoire[0]).toMatchObject({ cards: 4, reviews: 4 });
+  }, 20_000);
+
+  it('stops when told, and offers more from the overview', async () => {
+    const { app } = startServer();
+    await app.inject({ method: 'PUT', url: '/api/settings', payload: { newPerDay: 2 } });
+    const { id } = (await app.inject({ method: 'POST', url: '/api/repertoires', payload: { name: 'Najdorf', color: 'black' } })).json();
+    await app.inject({ method: 'POST', url: `/api/repertoires/${id}/line`, payload: { sans: najdorf } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start training' }));
+    await learnShown();
+    await learnShown();
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop here' }, { timeout: 4000 }));
+    expect(await screen.findByText(/You have learned 2 new today; 2 more are waiting/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Learn more' }));
+    await learnShown();
+  }, 20_000);
+
+  it('goes on without asking when the pause is off in Settings', async () => {
+    const { app } = startServer();
+    await app.inject({ method: 'PUT', url: '/api/settings', payload: { newPerDay: 1, newPause: false } });
+    const { id } = (await app.inject({ method: 'POST', url: '/api/repertoires', payload: { name: 'Najdorf', color: 'black' } })).json();
+    await app.inject({ method: 'POST', url: `/api/repertoires/${id}/line`, payload: { sans: najdorf } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start training' }));
+    for (let i = 0; i < 4; i++) await learnShown();
+    expect(await screen.findByText(/Session done: 1 line, 1 new move learned\./, {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByText(/new moves today/)).toBeNull();
+    expect((await stats(app)).byRepertoire[0]).toMatchObject({ cards: 4, reviews: 4 });
+  }, 30_000);
+});

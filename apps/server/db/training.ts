@@ -3,7 +3,7 @@ import { type Color, type RepEdge, type RepTreeNode, START_FEN, createGame, line
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { type Card, type Grade, Rating, State, createEmptyCard, fsrs } from 'ts-fsrs';
 import type { Db } from './client.ts';
-import { type SavedPosition, getSavedPosition } from './library.ts';
+import { type SavedPosition, getSavedPosition, getSettings } from './library.ts';
 import { getEdges, listRepertoires } from './repertoire.ts';
 import { positions, repertoireMoves, repertoires, savedPositions, trainingCards, trainingReviews } from './schema.ts';
 
@@ -304,10 +304,29 @@ export interface QueueSummary {
   /** Cards to review today (already seen before). */
   repertoireDue: number;
   positionsDue: number;
-  /** New cards still to introduce today. */
+  /** New cards a session introduces now: what is left of the day's number (a fresh batch, without the pause). */
   newToday: number;
+  /** New cards seen for the first time today. */
+  newSeenToday: number;
+  /** New cards not learned yet, at all: more can be learned on request past the day's number. */
+  fresh: number;
+  /** Whether training pauses to ask once the day's number is learned (Settings). */
+  pause: boolean;
   /** Cards that exist at all. */
   total: number;
+}
+
+/**
+ * How new cards come: a number a day (20 unless set), after which training pauses to ask before
+ * going on, since each new card brings reviews over the days after. With the pause off it goes on.
+ */
+export function trainingPrefs(db: Db): { newPerDay: number; pause: boolean } {
+  const settings = getSettings(db);
+  const n = settings.newPerDay;
+  return {
+    newPerDay: typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : 20,
+    pause: settings.newPause !== false,
+  };
 }
 
 /**
@@ -321,15 +340,19 @@ function isDue(card: CardRow, now: Date): boolean {
 }
 
 /** The day's counts: of everything, or (`repertoireId`) of one repertoire, as its session will show. */
-export function summary(db: Db, now = new Date(), newPerDay = 20, repertoireId?: string): QueueSummary {
+export function summary(db: Db, now = new Date(), newPerDay = 20, repertoireId?: string, pause = true): QueueSummary {
   syncCards(db, now);
   const cards = activeCards(db, { repertoireId });
-  const seen = cards.filter((c) => isDue(c, now));
+  const due = cards.filter((c) => isDue(c, now));
   const fresh = cards.filter((c) => c.state === 0).length;
+  const seenToday = newSeenToday(db, now);
   return {
-    repertoireDue: seen.filter((c) => c.targetType === 'repertoire_move').length,
-    positionsDue: seen.filter((c) => c.targetType === 'saved_position').length,
-    newToday: Math.min(fresh, Math.max(0, newPerDay - newSeenToday(db, now))),
+    repertoireDue: due.filter((c) => c.targetType === 'repertoire_move').length,
+    positionsDue: due.filter((c) => c.targetType === 'saved_position').length,
+    newToday: Math.min(fresh, pause ? Math.max(0, newPerDay - seenToday) : newPerDay),
+    newSeenToday: seenToday,
+    fresh,
+    pause,
     total: cards.length,
   };
 }
@@ -430,12 +453,20 @@ export interface TrainingSession {
  */
 export function trainingSession(
   db: Db,
-  options: { now?: Date; newPerDay?: number; repertoireId?: string; type?: 'repertoire_move' | 'saved_position' } = {},
+  options: {
+    now?: Date;
+    newPerDay?: number;
+    repertoireId?: string;
+    type?: 'repertoire_move' | 'saved_position';
+    /** Past the day's number: another batch of that many new cards, asked for (or the pause is off). */
+    more?: boolean;
+  } = {},
 ): TrainingSession {
   const now = options.now ?? new Date();
   syncCards(db, now);
   const seen = newSeenToday(db, now);
-  const newLeft = Math.max(0, (options.newPerDay ?? 20) - seen);
+  const perDay = options.newPerDay ?? 20;
+  const newLeft = options.more ? perDay : Math.max(0, perDay - seen);
   const moveCards = options.type === 'saved_position' ? [] : activeCards(db, { repertoireId: options.repertoireId, type: 'repertoire_move' });
   const withPositions = options.type !== 'repertoire_move' && !options.repertoireId;
   const freshPositions = withPositions ? activeCards(db, { type: 'saved_position' }).filter((c) => c.state === 0).length : 0;

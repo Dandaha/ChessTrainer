@@ -330,8 +330,8 @@ export const api = {
 
   trainingSummary: (repertoireId?: string) => call<QueueSummary>('GET', `/api/training/summary${query({ repertoireId })}`),
   /** A session: repertoire lines from the first move, then saved positions. */
-  trainingSession: (filter: { repertoireId?: string; type?: 'repertoire_move' | 'saved_position' } = {}) =>
-    call<TrainingSession>('GET', `/api/training/session${query(filter)}`),
+  trainingSession: ({ more, ...filter }: { repertoireId?: string; type?: 'repertoire_move' | 'saved_position'; more?: boolean } = {}) =>
+    call<TrainingSession>('GET', `/api/training/session${query({ ...filter, more: more ? 1 : undefined })}`),
   review: (cardId: string, rating: 1 | 2 | 3 | 4, correct: boolean) => call('POST', '/api/training/review', { cardId, rating, correct }),
   trainingStats: () => call<TrainingStats>('GET', '/api/training/stats'),
   checkMove: (fen: string, uci: string, answer?: string | null) =>

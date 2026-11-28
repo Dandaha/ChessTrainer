@@ -184,6 +184,33 @@ export function SettingsScreen() {
           )}
         </section>
 
+        {settings && (
+          <section className="space-y-3">
+            <h2 className="font-semibold">Training</h2>
+            <p className="text-sm text-muted">
+              New moves, and new saved positions, come so many a day. Each one comes back for review over the following
+              days, so once that many are learned Training asks before teaching more.
+            </p>
+            <SettingInput
+              label="New moves a day"
+              type="number"
+              width="w-24"
+              initial={String(typeof settings.newPerDay === 'number' ? settings.newPerDay : 20)}
+              check={(value) => (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 500 ? null : 'A number from 1 to 500.')}
+              save={(value) => saveStrict({ newPerDay: Number(value) })}
+            />
+            <div className={row}>
+              <span className="text-muted">Ask before more</span>
+              <Toggle
+                on={settings.newPause !== false}
+                // Off is stored; on is the default, so it is stored as nothing.
+                onToggle={() => void save({ newPause: settings.newPause === false ? null : false })}
+                label={settings.newPause === false ? 'Off: new moves go on without asking' : 'On: asks before teaching more'}
+              />
+            </div>
+          </section>
+        )}
+
         <LichessSettings keyLocation={system ? system.envFile : 'apps/server/.env'} />
 
         <EngineSettings settings={settings} onSave={save} />

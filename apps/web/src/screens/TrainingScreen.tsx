@@ -21,6 +21,8 @@ interface PracticeCard {
   saved: SavedPosition;
 }
 
+type SessionType = 'repertoire_move' | 'saved_position';
+
 /** Saved positions only: repertoire moves are trained in lines (LineSession). */
 type SessionCard = PositionCardDetail | PracticeCard;
 
@@ -73,8 +75,16 @@ export function TrainingScreen() {
   const solveSet = route.params.get('set');
   const [summary, setSummary] = useState<QueueSummary | null>(null);
   const [stats, setStats] = useState<TrainingStats | null>(null);
-  // A session under way: its lines first, then its positions; and how the last one went.
-  const [session, setSession] = useState<{ lines: TrainingLine[]; positions: PositionCardDetail[]; stage: 'lines' | 'positions' } | null>(null);
+  // A session under way: its lines first, then its positions, then (today's new cards learned, more
+  // waiting) the question whether to go on; and how the last one went.
+  const [session, setSession] = useState<{
+    lines: TrainingLine[];
+    positions: PositionCardDetail[];
+    stage: 'lines' | 'positions' | 'checkpoint';
+    type?: SessionType;
+    /** One per session: a batch straight after another starts afresh, not inside the one before. */
+    id: number;
+  } | null>(null);
   const [lastRun, setLastRun] = useState<(LineSessionResult & { stopped: boolean }) | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -102,12 +112,13 @@ export function TrainingScreen() {
     if (online && error) refresh();
   }, [online]);
 
-  const start = async (type?: 'repertoire_move' | 'saved_position') => {
+  /** A session: today's, or (`more`) another batch of new cards past the day's number. */
+  const start = async (type?: SessionType, more = false) => {
     try {
-      const next = await api.trainingSession({ type, repertoireId });
-      setLastRun(null);
-      if (!next.lines.length && !next.positions.length) refresh();
-      else setSession({ ...next, stage: next.lines.length ? 'lines' : 'positions' });
+      const next = await api.trainingSession({ type, repertoireId, more });
+      if (!more) setLastRun(null);
+      if (!next.lines.length && !next.positions.length) endSession();
+      else setSession({ ...next, stage: next.lines.length ? 'lines' : 'positions', type, id: Date.now() });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -115,6 +126,21 @@ export function TrainingScreen() {
   const endSession = () => {
     setSession(null);
     refresh();
+  };
+  /**
+   * A session done (not stopped). Today's new cards all learned and more waiting: ask before going on,
+   * as each one brings reviews over the coming days; with the pause off in Settings, go on. A session
+   * that taught nothing new does not go on by itself (its new cards could not be reached).
+   */
+  const afterSession = async (finished: NonNullable<typeof session>) => {
+    const counts = await api.trainingSummary(repertoireId).catch(() => null);
+    const taughtNew = finished.lines.some((l) => l.steps.some((s) => s.ask === 'new')) || finished.positions.some((p) => p.card.state === 0);
+    if (!counts || counts.fresh === 0) endSession();
+    else if (counts.pause && counts.newToday === 0) {
+      setSummary(counts);
+      setSession({ lines: [], positions: [], stage: 'checkpoint', type: finished.type, id: finished.id });
+    } else if (!counts.pause && taughtNew) void start(finished.type, true);
+    else endSession();
   };
   // Another repertoire opened (or all of them): a session under way for the one before ends.
   useEffect(() => setSession(null), [repertoireId]);
@@ -136,17 +162,51 @@ export function TrainingScreen() {
   if (session?.stage === 'lines') {
     return (
       <LineSession
+        key={session.id}
         lines={session.lines}
         onEnd={(result, stopped) => {
           setLastRun({ ...result, stopped });
           // Stopped: the whole session ends, positions and all; done: the positions follow.
-          if (!stopped && session.positions.length) setSession({ ...session, stage: 'positions' });
-          else endSession();
+          if (stopped) endSession();
+          else if (session.positions.length) setSession({ ...session, stage: 'positions' });
+          else void afterSession(session);
         }}
       />
     );
   }
-  if (session?.stage === 'positions') return <Session cards={session.positions} onEnd={endSession} />;
+  if (session?.stage === 'positions') {
+    // The positions' own Stop ends the session too; done, the same question follows as after lines.
+    return <Session key={session.id} cards={session.positions} onEnd={(_, stopped) => (stopped ? endSession() : void afterSession(session))} />;
+  }
+  if (session?.stage === 'checkpoint' && summary) {
+    const seen = summary.newSeenToday;
+    return (
+      <div className="flex h-full flex-col">
+        <PageHeader title="Training" />
+        <div className="mx-auto w-full max-w-xl space-y-4 p-6">
+          {lastRun && <LastRun run={lastRun} />}
+          <section className="space-y-3 rounded-xl border border-line bg-surface p-5">
+            <h2 className="text-lg font-semibold">
+              That’s {seen} new {seen === 1 ? 'move' : 'moves'} today
+            </h2>
+            <p className="text-sm text-muted">
+              Each new move comes back for review over the coming days, so learning more now makes the next sessions
+              longer. {summary.fresh} more {summary.fresh === 1 ? 'is' : 'are'} waiting.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {/* Focused: Enter goes on, as the question is asked. */}
+              <button type="button" autoFocus className={primaryClass} onClick={() => void start(session.type, true)}>
+                Keep learning
+              </button>
+              <button type="button" className={buttonClass} onClick={endSession}>
+                Stop here
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -160,19 +220,7 @@ export function TrainingScreen() {
             </button>
           </Empty>
         )}
-        {lastRun && lastRun.asked + lastRun.learned > 0 && (
-          <p role="status" className="rounded-xl bg-accent-soft px-5 py-3 text-sm">
-            {lastRun.stopped ? 'Session stopped: ' : 'Session done: '}
-            {[
-              lastRun.lines > 0 && `${lastRun.lines} line${lastRun.lines === 1 ? '' : 's'}`,
-              lastRun.asked > 0 && `${lastRun.right} of ${lastRun.asked} answer${lastRun.asked === 1 ? '' : 's'} right`,
-              lastRun.learned > 0 && `${lastRun.learned} new move${lastRun.learned === 1 ? '' : 's'} learned`,
-            ]
-              .filter(Boolean)
-              .join(', ')}
-            .
-          </p>
-        )}
+        {lastRun && <LastRun run={lastRun} />}
         {summary && (
           <section className="space-y-3 rounded-xl border border-line bg-surface p-5">
             <h2 className="text-lg font-semibold">Today{scopeName ? ` in ${scopeName}` : ''}</h2>
@@ -194,12 +242,24 @@ export function TrainingScreen() {
               </div>
             ) : summary.repertoireDue + summary.positionsDue + summary.newToday === 0 ? (
               <div className="space-y-3">
-                <p className="text-sm text-muted">All done for today: each card comes back on the day it is due.{repertoireId ? ' Drilling lines is practice, any time.' : ''}</p>
-                {repertoireId && (
-                  <button type="button" className={buttonClass} onClick={() => navigate(`training?drill=${repertoireId}&from=training`)} title="Whole lines from the first move, as practice">
-                    Drill lines
-                  </button>
-                )}
+                <p className="text-sm text-muted">
+                  All done for today: each card comes back on the day it is due.
+                  {summary.fresh > 0 &&
+                    ` You have learned ${summary.newSeenToday} new today; ${summary.fresh} more ${summary.fresh === 1 ? 'is' : 'are'} waiting, and each one adds reviews over the coming days.`}
+                  {repertoireId ? ' Drilling lines is practice, any time.' : ''}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {summary.fresh > 0 && (
+                    <button type="button" className={buttonClass} onClick={() => void start(undefined, true)}>
+                      Learn more
+                    </button>
+                  )}
+                  {repertoireId && (
+                    <button type="button" className={buttonClass} onClick={() => navigate(`training?drill=${repertoireId}&from=training`)} title="Whole lines from the first move, as practice">
+                      Drill lines
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -228,6 +288,22 @@ export function TrainingScreen() {
         {stats && <Stats stats={stats} />}
       </div>
     </div>
+  );
+}
+
+/** How the last session went: "Session done: 3 lines, 7 of 8 answers right, 5 new moves learned." */
+function LastRun({ run }: { run: LineSessionResult & { stopped: boolean } }) {
+  if (run.asked + run.learned === 0) return null;
+  const parts = [
+    run.lines > 0 && `${run.lines} line${run.lines === 1 ? '' : 's'}`,
+    run.asked > 0 && `${run.right} of ${run.asked} answer${run.asked === 1 ? '' : 's'} right`,
+    run.learned > 0 && `${run.learned} new move${run.learned === 1 ? '' : 's'} learned`,
+  ].filter(Boolean);
+  return (
+    <p role="status" className="rounded-xl bg-accent-soft px-5 py-3 text-sm">
+      {run.stopped ? 'Session stopped: ' : 'Session done: '}
+      {parts.join(', ')}.
+    </p>
   );
 }
 
@@ -319,8 +395,11 @@ function Session({
   practice,
 }: {
   cards: SessionCard[];
-  /** With what each position came to, in practice (training records its grades as it goes). */
-  onEnd(results: SolveResult[]): void;
+  /**
+   * With what each position came to, in practice (training records its grades as it goes); `stopped`
+   * when the session was stopped before its end.
+   */
+  onEnd(results: SolveResult[], stopped: boolean): void;
   /** Solving a set as practice: nothing is scheduled, and Next takes the place of the grades. */
   practice?: { name: string };
 }) {
@@ -386,7 +465,7 @@ function Session({
       const again = g === 1 && cards.filter((c) => c.card?.id === card.card.id).length < 3;
       // Reviewed now, so no longer new: it comes back to be answered, not shown (learn mode is once).
       if (again) setCards((list) => [...list, { ...card, card: { ...card.card, state: card.card.state === 0 ? 1 : card.card.state } }]);
-      if (index + 1 >= cards.length + (again ? 1 : 0)) onEnd([]);
+      if (index + 1 >= cards.length + (again ? 1 : 0)) onEnd([], false);
       else {
         // The answer goes with its card, in the same step: the next card never shows the last one's.
         setOutcome(null);
@@ -403,7 +482,7 @@ function Session({
       const done = [...results, { saved: card.saved, right: gotIt }];
       setResults(done);
       if (gotIt) setRight((r) => r + 1);
-      if (index + 1 >= cards.length) onEnd(done);
+      if (index + 1 >= cards.length) onEnd(done, false);
       else {
         setOutcome(null);
         setIndex(index + 1);
@@ -415,7 +494,7 @@ function Session({
   /** Stop the session (Esc, Stop): a position answered but not yet moved on from still counts. */
   const stop = () => {
     const answered = practice && outcome && !outcome.unjudged && card?.kind === 'saved_position' && !results.some((r) => r.saved === card.saved);
-    onEnd(answered ? [...results, { saved: card.saved, right: outcome.correct && !failed }] : results);
+    onEnd(answered ? [...results, { saved: card.saved, right: outcome.correct && !failed }] : results, true);
   };
 
   /** Back to the position for another go; the card is already counted as missed. */
@@ -582,7 +661,7 @@ function Session({
     return (
       <div className="mx-auto max-w-md p-10 text-center">
         <p className="mb-4 text-lg">Nothing due right now.</p>
-        <button type="button" className={primaryClass} onClick={() => onEnd(results)}>
+        <button type="button" className={primaryClass} onClick={() => onEnd(results, false)}>
           Back
         </button>
       </div>
