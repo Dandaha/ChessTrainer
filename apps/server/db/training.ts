@@ -117,6 +117,18 @@ function activeCards(db: Db, filter: { repertoireId?: string; type?: 'repertoire
   return filter.type === 'saved_position' ? saved : [...rep, ...saved];
 }
 
+/**
+ * The cards up for review today, as Training counts them (isDue over the active cards), each as
+ * "target_type:target_id": what the Concepts list's "Due for review" counts per concept.
+ */
+export function dueTargets(db: Db, now = new Date()): Set<string> {
+  return new Set(
+    activeCards(db)
+      .filter((card) => isDue(card, now))
+      .map((card) => `${card.targetType}:${card.targetId}`),
+  );
+}
+
 function endOfDay(now: Date): string {
   const end = new Date(now);
   end.setHours(23, 59, 59, 999);

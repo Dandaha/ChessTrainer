@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../src/App.tsx';
+import { linkConcept } from '@chess/server/db/concepts.ts';
+import { createSavedPosition } from '@chess/server/db/library.ts';
+import { trainingCards } from '@chess/server/db/schema.ts';
+import { syncCards } from '@chess/server/db/training.ts';
 import { startServer } from './server.ts';
 
 beforeEach(() => {
@@ -130,6 +134,50 @@ describe('concepts', () => {
 
     // Kept for next time.
     expect(JSON.parse(localStorage.getItem('chess-workspace:concepts-view')!)).toMatchObject({ group: 'level', sort: 'level' });
+  });
+
+  it('sorts by the fewest positions first, or by what Training has up today', async () => {
+    const { app, db } = startServer();
+    const make = async (title: string) =>
+      (await app.inject({ method: 'POST', url: '/api/concepts', payload: { title, category: 'Tactical motifs' } })).json().id as string;
+    const fork = await make('Fork');
+    const pin = await make('Pin');
+    await make('Skewer');
+    // Fork: one saved position in training, reviewed before and up again today. Pin: two positions, nothing to train.
+    const saved = createSavedPosition(db, { fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', title: 'Back rank', inTraining: true });
+    linkConcept(db, fork, 'saved_position', { id: saved.id });
+    linkConcept(db, pin, 'position', { fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1' });
+    linkConcept(db, pin, 'position', { fen: '1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1' });
+    syncCards(db);
+    db.update(trainingCards).set({ state: 2, due: new Date(Date.now() - 86_400_000).toISOString() }).run();
+
+    render(<App />);
+    go('#/concepts');
+    const side = () => within(screen.getByRole('complementary', { name: 'Concepts' }));
+    await screen.findByRole('complementary', { name: 'Concepts' });
+    const rows = () => side().queryAllByRole('link').map((a) => [a.querySelector('span')!.textContent, a.querySelector('[title]')?.getAttribute('title') ?? null]);
+    fireEvent.click(await side().findByRole('button', { name: 'Tactical motifs' }));
+    await waitFor(() => expect(rows().map(([t]) => t)).toEqual(['Fork', 'Pin', 'Skewer']));
+
+    // The ones without an example first, each with its count.
+    fireEvent.click(side().getByRole('button', { name: 'Sort: A–Z' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Fewest positions first' }));
+    expect(rows()).toEqual([
+      ['Skewer', '0 linked positions'],
+      ['Fork', '1 linked position'],
+      ['Pin', '2 linked positions'],
+    ]);
+
+    // What is up for review first; the category says how much is due in it.
+    fireEvent.click(side().getByRole('button', { name: 'Sort: Fewest positions first' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Due for review' }));
+    expect(rows()).toEqual([
+      ['Fork', '1 due for review today'],
+      ['Pin', null],
+      ['Skewer', null],
+    ]);
+    expect(side().getByText('1 due')).toBeTruthy();
+    expect(side().queryByText(/Nothing linked to these concepts is due/)).toBeNull();
   });
 
   it('fills the library with the starter concepts on request, and only once', async () => {

@@ -1,6 +1,6 @@
 import { type MoveNode, createGame, playMove, lineLabel } from '@chess/chess-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type ConceptLevel, type ConceptPage, type ConceptSummary, type PositionCategory, api } from '../api.ts';
+import { type ConceptLevel, type ConceptListItem, type ConceptPage, type ConceptSummary, type PositionCategory, api } from '../api.ts';
 import { CategorySelect } from '../components/CategorySelect.tsx';
 import { LEVEL_NAMES, LevelMark, LevelPicker } from '../components/Level.tsx';
 import { Board } from '../Board.tsx';
@@ -29,7 +29,7 @@ export function ConceptsScreen() {
   const route = useRoute();
   const id = route.parts[1];
   const [q, setQ] = useState('');
-  const [list, setList] = useState<ConceptSummary[] | null>(null);
+  const [list, setList] = useState<ConceptListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const reload = useCallback(() => setRefresh((n) => n + 1), []);

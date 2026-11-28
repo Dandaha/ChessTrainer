@@ -77,6 +77,7 @@ const ICONS = {
   down: <path d="M6 9l6 6 6-6" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   fold: <path d="M7 4l5 5 5-5M7 20l5-5 5 5" />,
+  sort: <path d="M4 6h16M7 12h10M10 18h4" />,
   unfold: <path d="M7 9l5-5 5 5M7 15l5 5 5-5" />,
   last: <path d="M18 5v14M7 6l6 6-6 6" />,
   flip: <path d="M7 20V4M4 7l3-3 3 3M17 4v16M14 17l3 3 3-3" />,

@@ -216,7 +216,10 @@ export function Menu({
   triggerClassName,
   items,
   heading,
+  className = 'relative',
 }: {
+  /** Where the button sits (its box holds the menu, so it must be positioned). */
+  className?: string;
   /** What the button does, for screen readers and its tooltip. */
   label: string;
   trigger: ReactNode;
@@ -246,7 +249,7 @@ export function Menu({
     };
   }, [open]);
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className={className}>
       <button
         type="button"
         aria-label={label}
@@ -272,7 +275,7 @@ export function Menu({
               role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
               aria-checked={item.checked}
               disabled={item.disabled}
-              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-surface-2 disabled:opacity-40 ${item.danger ? 'text-danger' : ''}`}
+              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-surface-2 disabled:opacity-40 ${item.danger ? 'text-danger' : ''}`}
               onClick={() => {
                 setOpen(false);
                 item.onSelect();

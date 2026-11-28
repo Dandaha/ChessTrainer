@@ -14,12 +14,15 @@ import {
   getConcept,
   linkConcept,
   listConcepts,
+  listConceptsWithStudy,
   searchConcepts,
   unlinkConcept,
   updateConcept,
 } from '../db/concepts.ts';
 import { importGames } from '../db/games.ts';
-import { createSavedPosition, listTrash, softDelete } from '../db/library.ts';
+import { createSavedPosition, listTrash, softDelete, updateSavedPosition } from '../db/library.ts';
+import { trainingCards } from '../db/schema.ts';
+import { syncCards } from '../db/training.ts';
 import { addLine, createRepertoire, getEdges } from '../db/repertoire.ts';
 import { chessData } from '../src/toolData.ts';
 
@@ -75,6 +78,42 @@ describe('the concepts library', () => {
 
     unlinkConcept(db, philidor.id, 'concept', lucena.id);
     expect(getConcept(db, lucena.id)!.related).toEqual([]);
+  });
+
+  it('count for the list the positions each one has and how many of its cards Training has up today', () => {
+    const db = freshDb();
+    const fork = createConcept(db, { title: 'Fork' });
+    const pin = createConcept(db, { title: 'Pin' });
+    createConcept(db, { title: 'Opposition' });
+    // Fork: a saved position in training, one in the trash, one out of training, and a position by FEN.
+    const drilled = createSavedPosition(db, { fen: LUCENA, title: 'Drilled', inTraining: true });
+    const binned = createSavedPosition(db, { fen: LUCENA, title: 'Binned', inTraining: true });
+    const resting = createSavedPosition(db, { fen: LUCENA, title: 'Resting', inTraining: true });
+    for (const s of [drilled, binned, resting]) linkConcept(db, fork.id, 'saved_position', { id: s.id });
+    linkConcept(db, fork.id, 'position', { fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1' });
+    // Pin: a repertoire move of mine.
+    const rep = createRepertoire(db, { name: 'W', color: 'white' });
+    addLine(db, rep, 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', ['e4']);
+    const [edge] = getEdges(db, rep);
+    linkConcept(db, pin.id, 'repertoire_move', { id: edge!.id });
+
+    // Every card reviewed before and up yesterday; then one saved position goes to the trash and one
+    // leaves training, so neither counts any more.
+    const now = new Date();
+    syncCards(db, now);
+    db.update(trainingCards).set({ state: 2, due: new Date(now.getTime() - 86_400_000).toISOString() }).run();
+    softDelete(db, 'saved_position', [binned.id]);
+    updateSavedPosition(db, resting.id, { inTraining: false });
+
+    const study = Object.fromEntries(listConceptsWithStudy(db, {}, now).map((c) => [c.title, c.study]));
+    expect(study).toEqual({
+      Fork: { positions: 3, due: 1 },
+      Opposition: { positions: 0, due: 0 },
+      Pin: { positions: 0, due: 1 },
+    });
+    // Reviewed today and not due again until later: no longer counted.
+    db.update(trainingCards).set({ due: new Date(now.getTime() + 3 * 86_400_000).toISOString() }).run();
+    expect(listConceptsWithStudy(db, {}, now).map((c) => c.study.due)).toEqual([0, 0, 0]);
   });
 
   it('links a position by FEN and drills it', () => {

@@ -1,5 +1,5 @@
 import { positionKey } from '@chess/chess-core';
-import { type SQL, and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { type SQL, and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { Db } from './client.ts';
 import { type GameSummary, listGames } from './games.ts';
 import { LibraryInputError, type SavedPosition, getSavedPosition } from './library.ts';
@@ -8,6 +8,7 @@ import { getRepertoire } from './repertoire.ts';
 import { CONCEPT_LINK_TARGETS, type ConceptLevel, conceptLinks, concepts, positions, repertoireMoves, savedPositions, taggings, tags } from './schema.ts';
 import { ensureCategory } from './categories.ts';
 import { setTags, tagsFor } from './tags.ts';
+import { dueTargets } from './training.ts';
 import { containsText } from './search.ts';
 
 export type { ConceptLevel };
@@ -35,6 +36,18 @@ export interface ConceptPage extends ConceptSummary {
   positions: { id: string; fen: string }[];
   games: GameSummary[];
   repertoireMoves: { id: string; san: string; repertoire: string; color: string; fen: string }[];
+}
+
+/** Where a concept stands in study: what the Concepts list can sort by. */
+export interface ConceptStudy {
+  /** Positions linked to it: saved positions out of the trash, and positions linked directly. */
+  positions: number;
+  /** Its linked saved positions and repertoire moves that Training has up for review today. */
+  due: number;
+}
+
+export interface ConceptListItem extends ConceptSummary {
+  study: ConceptStudy;
 }
 
 export interface ConceptInput {
@@ -87,6 +100,43 @@ export function listConcepts(db: Db, f: { q?: string; category?: ConceptCategory
   }
   // Alphabetical as people read it: "aardvark" and "Échange" before "Zwischenzug".
   return toSummaries(db, db.select(summaryColumns).from(concepts).where(and(...where)).orderBy(sql`fold(${concepts.title})`).all());
+}
+
+/**
+ * The list as the Concepts screen shows it: each concept with how many positions it has and how many
+ * of its cards are due today. Only here, not on every summary: the due count reads every training card.
+ */
+export function listConceptsWithStudy(db: Db, f: Parameters<typeof listConcepts>[1] = {}, now = new Date()): ConceptListItem[] {
+  const study = new Map<string, ConceptStudy>();
+  const entry = (id: string) => {
+    let s = study.get(id);
+    if (!s) study.set(id, (s = { positions: 0, due: 0 }));
+    return s;
+  };
+  // Counted as the concept's page counts them: a saved position in the trash is not there.
+  const positionLinks = db
+    .select({ conceptId: conceptLinks.conceptId, count: sql<number>`count(*)` })
+    .from(conceptLinks)
+    .leftJoin(savedPositions, and(eq(conceptLinks.targetType, 'saved_position'), eq(savedPositions.id, conceptLinks.targetId)))
+    .where(
+      or(
+        eq(conceptLinks.targetType, 'position'),
+        and(eq(conceptLinks.targetType, 'saved_position'), isNotNull(savedPositions.id), isNull(savedPositions.deletedAt)),
+      ),
+    )
+    .groupBy(conceptLinks.conceptId)
+    .all();
+  for (const row of positionLinks) entry(row.conceptId).positions = row.count;
+  const due = dueTargets(db, now);
+  if (due.size) {
+    const trainable = db
+      .select({ conceptId: conceptLinks.conceptId, targetType: conceptLinks.targetType, targetId: conceptLinks.targetId })
+      .from(conceptLinks)
+      .where(inArray(conceptLinks.targetType, ['saved_position', 'repertoire_move']))
+      .all();
+    for (const link of trainable) if (due.has(`${link.targetType}:${link.targetId}`)) entry(link.conceptId).due += 1;
+  }
+  return listConcepts(db, f).map((c) => ({ ...c, study: study.get(c.id) ?? { positions: 0, due: 0 } }));
 }
 
 /**

@@ -9,7 +9,7 @@ import {
   drillPosition,
   getConcept,
   linkConcept,
-  listConcepts,
+  listConceptsWithStudy,
   unlinkConcept,
   updateConcept,
 } from '../../db/concepts.ts';
@@ -38,7 +38,7 @@ export function conceptRoutes(app: FastifyInstance, db: Db): void {
 
   app.get('/api/concepts', async (req) => {
     const q = req.query as { q?: string; category?: ConceptCategory; tag?: string };
-    return listConcepts(db, q);
+    return listConceptsWithStudy(db, q);
   });
   app.get('/api/concepts/at', async (req) => conceptsAtPosition(db, (req.query as { fen: string }).fen));
   app.get('/api/concepts/for', async (req) => {

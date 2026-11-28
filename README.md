@@ -174,8 +174,11 @@ database path.
   one from its row's ⋯ menu, or pick "New category…" when editing a concept.
 - The list at the side folds: each category (or, with **Levels**, each level) is a row with
   its count, closed until opened, and the open concept's group opens by itself. It sorts A–Z,
-  easiest first or recently edited, and a search opens every group with a match. How it is
-  grouped and sorted, and which groups are open, are remembered.
+  easiest first, recently edited, **fewest positions first** (the concepts still without an
+  example, each row showing how many it has) or **due for review** (the concepts whose linked
+  positions and repertoire moves Training has up today, counted as Training counts them). A
+  search opens every group with a match. How it is grouped and sorted, and which groups are
+  open, are remembered.
 - **packages/chess-tools** holds the coach's tools, written once for both coaches:
   `evaluate`, `compare_moves`, `play_line`, `position_facts`, `find_threats`,
   `search_concepts`, `get_repertoire`, `search_games` and `opening_stats`.
