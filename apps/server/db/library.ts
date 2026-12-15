@@ -280,7 +280,7 @@ export function createSavedPosition(db: Db, input: SavedPositionInput): SavedPos
         inTraining: input.inTraining ?? false,
         sourceGameId: input.sourceGameId ?? null,
         sourcePly: input.sourcePly ?? null,
-        sourceLabel: input.sourceLabel ?? null,
+        sourceLabel: input.sourceLabel?.trim() || null,
       })
       .returning({ id: savedPositions.id })
       .get();
@@ -305,6 +305,7 @@ export function updateSavedPosition(db: Db, id: string, input: Partial<Omit<Save
     if ('category' in fields) fields.category = categoryName(t, fields.category);
     // A title is tidied as on create: no spaces around it, and never blank.
     if (typeof fields.title === 'string') fields.title = fields.title.trim() || 'Untitled position';
+    if ('sourceLabel' in fields) fields.sourceLabel = fields.sourceLabel?.trim() || null;
     t.update(savedPositions).set({ ...fields, updatedAt: now() }).where(eq(savedPositions.id, id)).run();
     if (tagNames) setTags(t, 'saved_position', id, tagNames);
     if (setIds) {
@@ -672,6 +673,24 @@ export function purgeTrash(db: Db, olderThanDays = 30): number {
 }
 
 /** Positions this one was saved as before, newest first (for the "saved before" hint). */
+/**
+ * The sources typed for saves before ("Chess.com", "My game", "Composition"), most used first, to
+ * suggest when saving. A game's own label ("Carlsen – Nakamura, …, move 23") is left out unless it
+ * was used again: it names one game, not a kind of source.
+ */
+export function positionSources(db: Db, limit = 30): string[] {
+  return db
+    .select({ label: savedPositions.sourceLabel })
+    .from(savedPositions)
+    .where(and(isNull(savedPositions.deletedAt), isNotNull(savedPositions.sourceLabel)))
+    .groupBy(savedPositions.sourceLabel)
+    .having(sql`count(*) > 1 or sum(${savedPositions.sourceGameId} is null) > 0`)
+    .orderBy(sql`count(*) desc`, sql`max(${savedPositions.createdAt}) desc`)
+    .limit(limit)
+    .all()
+    .map((r) => r.label!);
+}
+
 export function savesOfPosition(db: Db, fen: string, exceptId?: string): { id: string; title: string; createdAt: string }[] {
   const key = positionKey(fen);
   return db

@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../src/App.tsx';
+import { listSavedPositions } from '@chess/server/db/library.ts';
 import { startServer } from './server.ts';
 
 /** Saving a position takes one key and a title, and the save shows up everywhere. */
@@ -38,6 +39,30 @@ describe('saving a position', () => {
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open Italian setup' })).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Open Same position, other idea' })).toBeTruthy();
+  });
+
+  it('keeps where the position came from, and lets it be changed later', async () => {
+    const { db } = startServer();
+    render(<App />);
+    openPgn('1. e4 e5 2. Nf3 Nc6 3. Bc4 *');
+
+    fireEvent.keyDown(window, { key: 's' });
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Italian setup' } });
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'Chess.com' } });
+    fireEvent.submit(screen.getByLabelText('Title').closest('form')!);
+    await screen.findByText('Saved “Italian setup”.');
+    expect(listSavedPositions(db).positions[0]!.sourceLabel).toBe('Chess.com');
+
+    // Its details show the source, and a change is kept.
+    window.location.hash = '#/positions';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Italian setup' }));
+    const panel = await screen.findByRole('complementary', { name: 'Saved position' });
+    const source = await within(panel).findByLabelText<HTMLInputElement>('Source');
+    expect(source.value).toBe('Chess.com');
+    fireEvent.change(source, { target: { value: 'My game' } });
+    fireEvent.blur(source);
+    await waitFor(() => expect(listSavedPositions(db).positions[0]!.sourceLabel).toBe('My game'));
   });
 
   it('asks for nothing but a title', async () => {

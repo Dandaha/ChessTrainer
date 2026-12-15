@@ -257,6 +257,8 @@ export const api = {
   savedPosition: (id: string) => call<SavedPosition>('GET', `/api/saved-positions/${id}`),
   savesAt: (fen: string, except?: string) =>
     call<{ id: string; title: string; createdAt: string }[]>('GET', `/api/saved-positions/at${query({ fen, except })}`),
+  /** Sources typed for saves before, most used first: suggestions for the Source field. */
+  positionSources: () => call<string[]>('GET', '/api/saved-positions/sources'),
   savePosition: (input: SavedPositionInput) => call<SavedPosition>('POST', '/api/saved-positions', input),
   updateSavedPosition: (id: string, changes: Partial<SavedPositionInput>) =>
     call<SavedPosition>('PUT', `/api/saved-positions/${id}`, changes),

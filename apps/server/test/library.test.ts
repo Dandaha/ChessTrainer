@@ -8,6 +8,7 @@ import {
   createSet,
   listSavedPositions,
   listTrash,
+  positionSources,
   purgeTrash,
   removeGamesFromCollection,
   reorderSet,
@@ -241,6 +242,25 @@ describe('saved positions and sets', () => {
     expect(listSavedPositions(db, { tag: 'attack' }).total).toBe(1);
     expect(listSavedPositions(db, { category: 'strategy' }).total).toBe(1);
     expect(listSavedPositions(db, { inTraining: true }).positions[0]!.id).toBe(quiet.id);
+  });
+
+  it('keeps where a save came from, and offers the sources typed before, most used first', () => {
+    const db = freshDb();
+    const game = saveGame(db, { pgn: '[White "Me"]\n[Black "You"]\n\n1. e4 e5 *' });
+    const mine = createSavedPosition(db, { fen: FEN, title: 'A', sourceLabel: '  Chess.com ' });
+    createSavedPosition(db, { fen: FEN, title: 'B', sourceLabel: 'Composition' });
+    createSavedPosition(db, { fen: FEN, title: 'C', sourceLabel: 'Composition' });
+    createSavedPosition(db, { fen: FEN, title: 'D', sourceLabel: '   ' });
+    // A game's own label names that game: not offered for other saves.
+    createSavedPosition(db, { fen: FEN, title: 'E', sourceGameId: game, sourcePly: 1, sourceLabel: 'Me – You, move 1' });
+    expect(mine.sourceLabel).toBe('Chess.com');
+    expect(positionSources(db)).toEqual(['Composition', 'Chess.com']);
+    expect(listSavedPositions(db, { q: 'composition' }).total).toBe(2);
+    // Changed and cleared afterwards; a save in the trash no longer suggests its source.
+    expect(updateSavedPosition(db, mine.id, { sourceLabel: ' My game ' })?.sourceLabel).toBe('My game');
+    expect(updateSavedPosition(db, mine.id, { sourceLabel: '' })?.sourceLabel).toBeNull();
+    softDelete(db, 'saved_position', [listSavedPositions(db, { q: 'B' }).positions.find((p) => p.title === 'B')!.id]);
+    expect(positionSources(db)).toEqual(['Composition']);
   });
 
   it('keeps a set in the order it is given and lets a save be in many sets', () => {

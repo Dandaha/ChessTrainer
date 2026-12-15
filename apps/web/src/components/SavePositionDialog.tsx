@@ -7,6 +7,7 @@ import { navigate } from '../router.ts';
 import { Modal } from '../Dialogs.tsx';
 import { useConfirm } from './AskText.tsx';
 import { MiniBoard } from './MiniBoard.tsx';
+import { SourceInput } from './SourceInput.tsx';
 
 const CASTLING: Record<string, string> = { K: 'White O-O', Q: 'White O-O-O', k: 'Black O-O', q: 'Black O-O-O' };
 
@@ -28,8 +29,10 @@ export function describeSetup(fen: string): string {
 }
 
 /**
- * Save the position on the board. Only a title is asked for; source, side to
- * move, players and event fill themselves in. Everything else is optional.
+ * Save the position on the board. Only a title is asked for; the side to move
+ * fills itself in, and so does the source when the position comes from a game
+ * (otherwise it can be typed: Chess.com, my game, a composition). Everything
+ * else is optional.
  */
 export function SavePositionDialog({
   fen,
@@ -49,6 +52,7 @@ export function SavePositionDialog({
   newPosition?: { hidden: boolean; onBack(): void; setId?: string };
 }) {
   const [title, setTitle] = useState('');
+  const [source, setSource] = useState(defaults.sourceLabel ?? '');
   const [more, setMore] = useState(!!newPosition);
   const [category, setCategory] = useState('');
   const [tags, setTags] = useState('');
@@ -91,7 +95,7 @@ export function SavePositionDialog({
         setIds: setId ? [setId] : [],
         sourceGameId: defaults.sourceGameId ?? null,
         sourcePly: defaults.sourcePly ?? null,
-        sourceLabel: defaults.sourceLabel ?? null,
+        sourceLabel: source.trim() || null,
       });
       await Promise.all(concepts.map((c) => api.linkConcept(c.id, 'saved_position', { targetId: saved.id })));
       onSaved(title.trim(), saved.id);
@@ -107,7 +111,7 @@ export function SavePositionDialog({
 
   // Closing loses what was typed (and a new position's setup): asked first, Escape and the backdrop too.
   const confirm = useConfirm();
-  const typed = Boolean(title.trim() || notes.trim() || keyIdea.trim() || tags.trim() || category || concepts.length || answer.trim() !== (defaults.answer ?? '').trim());
+  const typed = Boolean(title.trim() || notes.trim() || keyIdea.trim() || tags.trim() || category || concepts.length || answer.trim() !== (defaults.answer ?? '').trim() || source.trim() !== (defaults.sourceLabel ?? '').trim());
   const close = async () => {
     if (newPosition || typed) {
       const sure = await confirm({
@@ -183,7 +187,12 @@ export function SavePositionDialog({
             ))}
           </p>
         )}
-        {defaults.sourceLabel && <p className="text-xs text-muted">From {defaults.sourceLabel}</p>}
+        <SourceInput
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+          placeholder="Source (optional), e.g. Chess.com, my game, a composition"
+          className={field}
+        />
 
         {!more ? (
           <button

@@ -1,6 +1,7 @@
 import { START_FEN, answerProblem, mainlineFrom, parseGame, positionKey } from '@chess/chess-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type PositionCategory, type PositionSetSummary, type SavedPosition, api } from '../api.ts';
+import { SourceInput } from '../components/SourceInput.tsx';
 import { MiniBoard } from '../components/MiniBoard.tsx';
 import { CategoryList, CategorySelect } from '../components/CategorySelect.tsx';
 import {
@@ -262,7 +263,7 @@ export function PositionsScreen() {
 
         <section className="min-w-0 flex-1 space-y-3 overflow-y-auto p-4">
           <div className="flex flex-wrap gap-2">
-            <input aria-label="Search positions" className={`${inputClass} w-64`} placeholder="Search titles, ideas, notes, tags…" value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
+            <input aria-label="Search positions" className={`${inputClass} w-64`} placeholder="Search titles, ideas, notes, tags, sources…" value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
             <CategorySelect
               value={category}
               onChange={(name) => {
@@ -463,16 +464,12 @@ function PositionDetail({
       <OpeningLabel opening={opening} className="block text-xs" />
       <p className="text-xs text-muted">
         {saved.sideToSolve === 'white' ? 'White' : 'Black'} to play
-        {saved.sourceLabel && (
+        {saved.sourceGameId && (
           <>
             {' · '}
-            {saved.sourceGameId ? (
-              <button type="button" className="text-accent hover:underline" onClick={() => void ws.openGameById(saved.sourceGameId!, saved.sourcePly ?? undefined)}>
-                {saved.sourceLabel}
-              </button>
-            ) : (
-              saved.sourceLabel
-            )}
+            <button type="button" className="text-accent hover:underline" onClick={() => void ws.openGameById(saved.sourceGameId!, saved.sourcePly ?? undefined)}>
+              Open the game it came from
+            </button>
           </>
         )}
       </p>
@@ -503,6 +500,16 @@ function PositionDetail({
               </option>
             ))}
           </select>
+        </label>
+        <label className="col-span-2 space-y-1">
+          <span className="text-xs text-muted">Source</span>
+          <SourceInput
+            className={field}
+            key={`source-${saved.sourceLabel ?? ''}-${fieldsKey}`}
+            defaultValue={saved.sourceLabel ?? ''}
+            placeholder="e.g. Chess.com, my game, a composition"
+            onBlur={(e) => e.target.value.trim() !== (saved.sourceLabel ?? '') && void update({ sourceLabel: e.target.value.trim() || null })}
+          />
         </label>
         <label className="col-span-2 space-y-1">
           <span className="text-xs text-muted">Tags</span>

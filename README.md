@@ -92,8 +92,10 @@ database path.
 - **Position search**: the board's **Games** tab lists every library game that reached the
   position on the board (by any move order) and what was played from it.
 - **Saved positions**: press **S** on the board. Only a title is required; the source game,
-  move and side to move fill in. The same position can be saved several times, each with
-  its own idea. Notes are markdown: a FEN line becomes a board and moves like `1. e4 e5`
+  move and side to move fill in. An optional **Source** line says where any other position
+  came from (Chess.com, my game, a composition, a book), offering the sources used before;
+  it can be changed in the position's details and is searched with the rest. The same
+  position can be saved several times, each with its own idea. Notes are markdown: a FEN line becomes a board and moves like `1. e4 e5`
   become links that open the line.
 - **New position** on the Positions screen sets one up by hand: pieces, whose move,
   castling and en passant (or a pasted FEN; the move number and the 50-move count are

@@ -3,14 +3,14 @@ import type { SavedPosition } from './api.ts';
 
 /**
  * A saved position as a PGN game: the position as its FEN, the title as the
- * event, the key idea and notes as comments, and the answer as moves when
+ * event, the source, key idea and notes as comments, and the answer as moves when
  * they are legal from the position.
  */
 export function savedToGame(saved: SavedPosition): Game {
   const game = createGame(saved.fen);
   setHeader(game, 'Event', saved.title);
-  if (saved.sourceLabel) setHeader(game, 'Annotator', saved.sourceLabel);
   const parts = [
+    saved.sourceLabel && `Source: ${saved.sourceLabel}`,
     saved.category && `Category: ${saved.category}`,
     saved.keyIdea && `Key idea: ${saved.keyIdea}`,
     saved.notesMd,
