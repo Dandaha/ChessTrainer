@@ -85,6 +85,8 @@ export function PositionsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(route.params.get('open'));
   const [refresh, setRefresh] = useState(0);
+  // How many positions are saved in all, whatever list or filter is open (as All games on Games).
+  const [allCount, setAllCount] = useState<number | null>(null);
   const reload = useCallback(() => setRefresh((n) => n + 1), []);
   const askText = useAskText();
 
@@ -111,6 +113,10 @@ export function PositionsScreen() {
       .catch(() => {});
     api.positionCategories().then(setCategories).catch(() => {});
     api.tags('saved_position').then(setTagOptions).catch(() => {});
+    api
+      .savedPositions({ limit: 1 })
+      .then((d) => setAllCount(d.total))
+      .catch(() => {});
   }, [refresh]);
 
   useEffect(() => {
@@ -240,7 +246,11 @@ export function PositionsScreen() {
       </PageHeader>
       <div className="flex min-h-0 flex-1">
         <aside className="w-56 shrink-0 space-y-4 overflow-y-auto border-r border-line p-3">
-          <SideList items={LISTS} activeId={list} onSelect={chooseList} />
+          <SideList
+            items={LISTS.map((l) => (l.id === 'all' && allCount !== null ? { ...l, count: allCount } : l))}
+            activeId={list}
+            onSelect={chooseList}
+          />
           <div>
             <SideHeading label="Sets" addLabel="New set" addTitle="A new set: a lesson, a theme, positions to show someone" onAdd={() => void newSet()} />
             {sets.length ? (
@@ -263,7 +273,7 @@ export function PositionsScreen() {
 
         <section className="min-w-0 flex-1 space-y-3 overflow-y-auto p-4">
           <div className="flex flex-wrap gap-2">
-            <input aria-label="Search positions" className={`${inputClass} w-64`} placeholder="Search titles, ideas, notes, tags, sources…" value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
+            <input aria-label="Search positions" className={`${inputClass} w-64`} placeholder="Search titles, tags, sources…" value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
             <CategorySelect
               value={category}
               onChange={(name) => {

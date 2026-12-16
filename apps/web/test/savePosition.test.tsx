@@ -39,6 +39,8 @@ describe('saving a position', () => {
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open Italian setup' })).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Open Same position, other idea' })).toBeTruthy();
+    // The side list says how many positions are saved in all.
+    await waitFor(() => expect(screen.getByRole('button', { name: /^All positions/ }).textContent).toBe('All positions2'));
   });
 
   it('keeps where the position came from, and lets it be changed later', async () => {
