@@ -15,6 +15,7 @@ import {
   restore,
   restoreGamesToCollection,
   savesOfPosition,
+  setInTraining,
   softDelete,
   updateCollection,
   updateSavedPosition,
@@ -261,6 +262,20 @@ describe('saved positions and sets', () => {
     expect(updateSavedPosition(db, mine.id, { sourceLabel: '' })?.sourceLabel).toBeNull();
     softDelete(db, 'saved_position', [listSavedPositions(db, { q: 'B' }).positions.find((p) => p.title === 'B')!.id]);
     expect(positionSources(db)).toEqual(['Composition']);
+  });
+
+  it('puts a whole list in training at once, and undoes it', () => {
+    const db = freshDb();
+    const set = createSet(db, { name: 'Endings' });
+    const a = createSavedPosition(db, { fen: FEN, title: 'A' });
+    const b = createSavedPosition(db, { fen: FEN, title: 'B', inTraining: true });
+    createSavedPosition(db, { fen: FEN, title: 'C' });
+    addToSet(db, set, [a.id, b.id]);
+    // Only the set's: B was in training already, so only A changes.
+    expect(setInTraining(db, { filters: { setId: set } }, true)).toEqual({ changed: [a.id], matched: 2 });
+    expect(listSavedPositions(db, { inTraining: true }).positions.map((p) => p.title).sort()).toEqual(['A', 'B']);
+    expect(setInTraining(db, { ids: [a.id] }, false).changed).toEqual([a.id]);
+    expect(listSavedPositions(db, { inTraining: true }).positions.map((p) => p.title)).toEqual(['B']);
   });
 
   it('keeps a set in the order it is given and lets a save be in many sets', () => {

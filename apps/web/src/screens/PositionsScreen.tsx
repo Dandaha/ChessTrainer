@@ -158,6 +158,24 @@ export function PositionsScreen() {
     };
   }, [q, category, tag, list, setId, offset, refresh]);
 
+  /** Every position of the list on screen (all its pages) into training, at once; undone in one go. */
+  const addAllToTraining = async () => {
+    try {
+      const { changed, matched } = await api.setInTraining({ filters: shownFilters() }, true);
+      reload();
+      if (!changed.length) ws.toast(matched === 1 ? 'It is in training already.' : `All ${matched.toLocaleString('en')} are in training already.`);
+      else
+        undoToast(
+          ws,
+          `Added ${changed.length.toLocaleString('en')} position${changed.length === 1 ? '' : 's'} to training${matched > changed.length ? ` (${(matched - changed.length).toLocaleString('en')} already were)` : ''}.`,
+          () => api.setInTraining({ ids: changed }, false),
+          reload,
+        );
+    } catch (error) {
+      ws.toast((error as Error).message, true);
+    }
+  };
+
   const newSet = async () => {
     let id = '';
     const name = await askText('New set', '', 'e.g. Lesson: Greek gift', async (text) => ({ id } = await api.createSet(text)));
@@ -243,6 +261,17 @@ export function PositionsScreen() {
           <Icon name="plus" size={16} />
           New position
         </button>
+        {data && data.total > 0 && list !== 'training' && (
+          <button
+            type="button"
+            className={headerButtonClass}
+            onClick={() => void addAllToTraining()}
+            title={`Put every position of this list in training (${data.total.toLocaleString('en')}, all pages), to come back for review`}
+          >
+            <Icon name="training" size={16} />
+            Add to training
+          </button>
+        )}
         {currentSet && data && data.total > 0 && (
           <>
             <button type="button" className={headerPrimaryClass} onClick={() => navigate(`present/${currentSet.id}`)}>
@@ -419,6 +448,7 @@ export function PositionsScreen() {
               if (route.params.get('open')) navigate('positions');
             }}
             onChanged={reload}
+            refreshKey={refresh}
             onView={openIndex >= 0 ? () => view(firstShown + openIndex) : undefined}
           />
         )}
@@ -447,6 +477,7 @@ function PositionDetail({
   onClose,
   onChanged,
   onView,
+  refreshKey,
 }: {
   id: string;
   initial?: SavedPosition;
@@ -455,6 +486,8 @@ function PositionDetail({
   onChanged(): void;
   /** Full screen from this position, on through the list it is in; not offered when it is not in the list on screen. */
   onView?: () => void;
+  /** Changes when the list is reloaded: a change made to many at once (into training) shows here too. */
+  refreshKey?: number;
 }) {
   const ws = useWorkspace();
   const [saved, setSaved] = useState<SavedPosition | null>(initial ?? null);
@@ -474,7 +507,7 @@ function PositionDetail({
 
   useEffect(() => {
     api.savedPosition(id).then(setSaved).catch((e: Error) => ws.toast(e.message, true));
-  }, [id]);
+  }, [id, refreshKey]);
 
   // The opening it arose from: its game's moves up to it when it was saved from a game's main line,
   // otherwise its own name if the position is a named one (a position set up by hand mostly is not).

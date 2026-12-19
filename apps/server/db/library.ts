@@ -323,7 +323,8 @@ export function getSavedPosition(db: Db, id: string): SavedPosition | undefined 
   return row ? withTagsAndSets(db, [row])[0] : undefined;
 }
 
-export function listSavedPositions(db: Db, f: SavedPositionFilters = {}): { total: number; positions: SavedPosition[] } {
+/** The conditions a list of saved positions is filtered by (the Positions screen's lists, search and filters). */
+function savedWhere(db: Db, f: SavedPositionFilters): SQL[] {
   const where: SQL[] = [isNull(savedPositions.deletedAt)];
   // Every word typed, each in the title, notes, key idea, source or a tag, in any order.
   for (const q of (f.q ?? '').split(/\s+/).filter(Boolean)) {
@@ -370,6 +371,11 @@ export function listSavedPositions(db: Db, f: SavedPositionFilters = {}): { tota
       ),
     );
   }
+  return where;
+}
+
+export function listSavedPositions(db: Db, f: SavedPositionFilters = {}): { total: number; positions: SavedPosition[] } {
+  const where = savedWhere(db, f);
   const total = db.select({ n: sql<number>`count(*)` }).from(savedPositions).where(and(...where)).get()?.n ?? 0;
   const order = f.setId
     ? [
@@ -396,6 +402,26 @@ export function listSavedPositions(db: Db, f: SavedPositionFilters = {}): { tota
     .all()
     .map(({ setPlace: place, ...row }) => (place === null ? row : { ...row, setPlace: place }));
   return { total, positions: withTagsAndSets(db, rows) };
+}
+
+/**
+ * Puts in training (or takes out) every saved position a list holds, whatever its page, or the ones
+ * named. Says which ones changed, so it can be undone, and how many the list holds.
+ */
+export function setInTraining(
+  db: Db,
+  which: { filters: SavedPositionFilters } | { ids: string[] },
+  on: boolean,
+): { changed: string[]; matched: number } {
+  const where = 'ids' in which ? [isNull(savedPositions.deletedAt), inArray(savedPositions.id, which.ids)] : savedWhere(db, which.filters);
+  return db.transaction((tx) => {
+    const t = tx as unknown as Db;
+    const ids = t.select({ id: savedPositions.id, inTraining: savedPositions.inTraining }).from(savedPositions).where(and(...where)).all();
+    const changed = ids.filter((r) => r.inTraining !== on).map((r) => r.id);
+    for (let i = 0; i < changed.length; i += 500)
+      t.update(savedPositions).set({ inTraining: on, updatedAt: now() }).where(inArray(savedPositions.id, changed.slice(i, i + 500))).run();
+    return { changed, matched: ids.length };
+  });
 }
 
 // --- Position sets -----------------------------------------------------------

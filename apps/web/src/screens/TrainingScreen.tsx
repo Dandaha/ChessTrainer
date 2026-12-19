@@ -1,10 +1,21 @@
 import { type Color, type MoveNode, answerLine, createGame, describeGameEnd, gameEnd, lineLabel, moveSpellings, playMove } from '@chess/chess-core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { dialogOpen } from '../Dialogs.tsx';
-import { type PositionCardDetail, type QueueSummary, type SavedPosition, type TrainingLine, type TrainingStats, api, useServerOnline } from '../api.ts';
+import {
+  type PositionCardDetail,
+  type QueueSummary,
+  type SavedPosition,
+  type TrainingChoices,
+  type TrainingLine,
+  type TrainingScopeQuery,
+  type TrainingStats,
+  api,
+  useServerOnline,
+} from '../api.ts';
 import { Board, type DrawShape } from '../Board.tsx';
 import { Markdown } from '../components/Markdown.tsx';
-import { Empty, PageHeader, buttonClass, primaryClass } from '../components/ui.tsx';
+import { Empty, PageHeader, SideDot, buttonClass, primaryClass } from '../components/ui.tsx';
+import { readPref, writePref } from '../storage.ts';
 import { navigate, useRoute } from '../router.ts';
 import { LineDrill } from '../components/LineDrill.tsx';
 import { LineSession, type LineSessionResult } from './LineSession.tsx';
@@ -21,7 +32,46 @@ interface PracticeCard {
   saved: SavedPosition;
 }
 
-type SessionType = 'repertoire_move' | 'saved_position';
+/**
+ * What to train (Training's "What to train"), kept for next time: every repertoire or some, and the
+ * saved positions in training, all of them, none, `set:<id>` or `category:<name>`.
+ */
+interface Scope {
+  repertoires: 'all' | string[];
+  positions: string;
+}
+const SCOPE_KEY = 'training-scope';
+
+function storedScope(): Scope {
+  const stored = readPref(SCOPE_KEY) as Partial<Scope> | undefined;
+  const reps = stored?.repertoires;
+  return {
+    repertoires: Array.isArray(reps) && reps.every((id) => typeof id === 'string') ? reps : 'all',
+    positions: typeof stored?.positions === 'string' ? stored.positions : 'all',
+  };
+}
+
+/** A scope as the server reads it; what no longer exists (a repertoire, a set) is left out. */
+function scopeQuery(scope: Scope, choices: TrainingChoices | null): TrainingScopeQuery {
+  const known = choices ? new Set(choices.repertoires.map((r) => r.id)) : null;
+  const reps = scope.repertoires === 'all' ? null : scope.repertoires.filter((id) => !known || known.has(id));
+  return {
+    repertoires: reps === null ? undefined : reps.length ? reps.join(',') : 'none',
+    positions: positionsChoice(scope, choices) === 'all' ? undefined : positionsChoice(scope, choices),
+  };
+}
+
+/** The positions chosen, or all of them when the set or category chosen holds none in training any more. */
+function positionsChoice(scope: Scope, choices: TrainingChoices | null): string {
+  const p = scope.positions;
+  if (!choices || p === 'all' || p === 'none') return p;
+  if (p.startsWith('set:')) return choices.sets.some((set) => set.id === p.slice(4)) ? p : 'all';
+  if (p.startsWith('category:')) return choices.categories.some((c) => c.name.toLowerCase() === p.slice(9).toLowerCase()) ? p : 'all';
+  return 'all';
+}
+
+/** How the last session went: its lines, then its positions. */
+type Run = LineSessionResult & { stopped: boolean; positions?: { asked: number; right: number } };
 
 /** Saved positions only: repertoire moves are trained in lines (LineSession). */
 type SessionCard = PositionCardDetail | PracticeCard;
@@ -81,29 +131,37 @@ export function TrainingScreen() {
     lines: TrainingLine[];
     positions: PositionCardDetail[];
     stage: 'lines' | 'positions' | 'checkpoint';
-    type?: SessionType;
     /** One per session: a batch straight after another starts afresh, not inside the one before. */
     id: number;
   } | null>(null);
-  const [lastRun, setLastRun] = useState<(LineSessionResult & { stopped: boolean }) | null>(null);
+  const [lastRun, setLastRun] = useState<Run | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // With a repertoire chosen, the counts are that repertoire's, as its session will show them.
-  const [scopeName, setScopeName] = useState<string | null>(null);
+  // What to train: as chosen last time, or (from a repertoire's "Train this repertoire") that one.
+  const [scope, setScopeState] = useState<Scope>(() => (repertoireId ? { repertoires: [repertoireId], positions: 'none' } : storedScope()));
+  const [choices, setChoices] = useState<TrainingChoices | null>(null);
+  const setScope = (next: Scope) => {
+    setScopeState(next);
+    writePref(SCOPE_KEY, next);
+    // The address no longer names one repertoire: a reload keeps this choice.
+    if (repertoireId) navigate('training');
+  };
+  useEffect(() => {
+    if (repertoireId) {
+      const next = { repertoires: [repertoireId], positions: 'none' };
+      setScopeState(next);
+      writePref(SCOPE_KEY, next);
+    }
+  }, [repertoireId]);
+  const asked = scopeQuery(scope, choices);
+  const askedKey = JSON.stringify(asked);
+
   const refresh = useCallback(() => {
     setError(null);
-    api.trainingSummary(repertoireId).then(setSummary).catch((e: Error) => setError(e.message));
+    api.trainingSummary(asked).then(setSummary).catch((e: Error) => setError(e.message));
+    api.trainingChoices().then(setChoices).catch(() => {});
     api.trainingStats().then(setStats).catch(() => {});
-    if (repertoireId)
-      api
-        .repertoires()
-        .then((list) => {
-          const r = list.find((x) => x.id === repertoireId);
-          setScopeName(r ? `${r.color === 'white' ? '♔' : '♚'} ${r.name}` : null);
-        })
-        .catch(() => {});
-    else setScopeName(null);
-  }, [repertoireId]);
+  }, [askedKey]);
   useEffect(refresh, [refresh]);
   // Lost and found again: the counts come back by themselves. While it is lost the banner at the
   // bottom says so; the page does not say it a second time.
@@ -113,12 +171,12 @@ export function TrainingScreen() {
   }, [online]);
 
   /** A session: today's, or (`more`) another batch of new cards past the day's number. */
-  const start = async (type?: SessionType, more = false) => {
+  const start = async (more = false) => {
     try {
-      const next = await api.trainingSession({ type, repertoireId, more });
+      const next = await api.trainingSession({ ...asked, more });
       if (!more) setLastRun(null);
       if (!next.lines.length && !next.positions.length) endSession();
-      else setSession({ ...next, stage: next.lines.length ? 'lines' : 'positions', type, id: Date.now() });
+      else setSession({ ...next, stage: next.lines.length ? 'lines' : 'positions', id: Date.now() });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -133,17 +191,17 @@ export function TrainingScreen() {
    * that taught nothing new does not go on by itself (its new cards could not be reached).
    */
   const afterSession = async (finished: NonNullable<typeof session>) => {
-    const counts = await api.trainingSummary(repertoireId).catch(() => null);
+    const counts = await api.trainingSummary(asked).catch(() => null);
     const taughtNew = finished.lines.some((l) => l.steps.some((s) => s.ask === 'new')) || finished.positions.some((p) => p.card.state === 0);
     if (!counts || counts.fresh === 0) endSession();
     else if (counts.pause && counts.newToday === 0) {
       setSummary(counts);
-      setSession({ lines: [], positions: [], stage: 'checkpoint', type: finished.type, id: finished.id });
-    } else if (!counts.pause && taughtNew) void start(finished.type, true);
+      setSession({ lines: [], positions: [], stage: 'checkpoint', id: finished.id });
+    } else if (!counts.pause && taughtNew) void start(true);
     else endSession();
   };
-  // Another repertoire opened (or all of them): a session under way for the one before ends.
-  useEffect(() => setSession(null), [repertoireId]);
+  // Another choice of what to train: a session under way for the one before ends.
+  useEffect(() => setSession(null), [askedKey]);
 
   if (drill) {
     return (
@@ -152,7 +210,7 @@ export function TrainingScreen() {
         repertoireId={drill}
         guide={route.params.get('line')?.split(',').filter(Boolean) ?? []}
         // Back where the drill was started from.
-        onEnd={() => navigate(route.params.get('from') === 'training' ? `training?repertoire=${drill}` : `repertoire/${drill}`)}
+        onEnd={() => navigate(route.params.get('from') === 'training' ? 'training' : `repertoire/${drill}`)}
       />
     );
   }
@@ -176,8 +234,29 @@ export function TrainingScreen() {
   }
   if (session?.stage === 'positions') {
     // The positions' own Stop ends the session too; done, the same question follows as after lines.
-    return <Session key={session.id} cards={session.positions} onEnd={(_, stopped) => (stopped ? endSession() : void afterSession(session))} />;
+    return (
+      <Session
+        key={session.id}
+        cards={session.positions}
+        onEnd={(results, stopped) => {
+          const positions = { asked: results.length, right: results.filter((r) => r.right).length };
+          setLastRun((run) => ({ ...(run ?? { lines: 0, asked: 0, right: 0, learned: 0 }), stopped, positions }));
+          if (stopped) endSession();
+          else void afterSession(session);
+        }}
+      />
+    );
   }
+  // Anything to choose from at all; and, with one repertoire chosen, its lines to drill as practice.
+  const anything = choices ? choices.positions.total > 0 || choices.repertoires.some((r) => r.total > 0) : (summary?.total ?? 0) > 0;
+  const chosenRepertoires = asked.repertoires === undefined ? (choices?.repertoires.map((r) => r.id) ?? []) : asked.repertoires === 'none' ? [] : asked.repertoires.split(',');
+  const drillId = chosenRepertoires.length === 1 ? chosenRepertoires[0] : undefined;
+  const drillButton = drillId && (
+    <button type="button" className={buttonClass} onClick={() => navigate(`training?drill=${drillId}&from=training`)} title="Whole lines from the first move, as practice">
+      Drill lines
+    </button>
+  );
+
   if (session?.stage === 'checkpoint' && summary) {
     const seen = summary.newSeenToday;
     return (
@@ -195,7 +274,7 @@ export function TrainingScreen() {
             </p>
             <div className="flex flex-wrap gap-2">
               {/* Focused: Enter goes on, as the question is asked. */}
-              <button type="button" autoFocus className={primaryClass} onClick={() => void start(session.type, true)}>
+              <button type="button" autoFocus className={primaryClass} onClick={() => void start(true)}>
                 Keep learning
               </button>
               <button type="button" className={buttonClass} onClick={endSession}>
@@ -222,14 +301,14 @@ export function TrainingScreen() {
         )}
         {lastRun && <LastRun run={lastRun} />}
         {summary && (
-          <section className="space-y-3 rounded-xl border border-line bg-surface p-5">
-            <h2 className="text-lg font-semibold">Today{scopeName ? ` in ${scopeName}` : ''}</h2>
-            <QueueLine summary={summary} />
-            {summary.total === 0 ? (
+          <section className="space-y-4 rounded-xl border border-line bg-surface p-5">
+            <h2 className="text-lg font-semibold">Today</h2>
+            {anything && choices && <ScopePicker choices={choices} scope={scope} onChange={setScope} />}
+            {!anything ? (
               <div className="space-y-3">
                 <p className="text-sm text-muted">
                   Nothing to train yet. Your main-line moves become cards as soon as a repertoire has them, and saved
-                  positions join when you tick “In training”.
+                  positions join when you tick “In training” (or add a whole set from the Positions screen).
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={buttonClass} onClick={() => navigate('repertoire')}>
@@ -240,48 +319,41 @@ export function TrainingScreen() {
                   </button>
                 </div>
               </div>
-            ) : summary.repertoireDue + summary.positionsDue + summary.newToday === 0 ? (
-              <div className="space-y-3">
-                <p className="text-sm text-muted">
-                  All done for today: each card comes back on the day it is due.
-                  {summary.fresh > 0 &&
-                    ` You have learned ${summary.newSeenToday} new today; ${summary.fresh} more ${summary.fresh === 1 ? 'is' : 'are'} waiting, and each one adds reviews over the coming days.`}
-                  {repertoireId ? ' Drilling lines is practice, any time.' : ''}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {summary.fresh > 0 && (
-                    <button type="button" className={buttonClass} onClick={() => void start(undefined, true)}>
-                      Learn more
-                    </button>
-                  )}
-                  {repertoireId && (
-                    <button type="button" className={buttonClass} onClick={() => navigate(`training?drill=${repertoireId}&from=training`)} title="Whole lines from the first move, as practice">
-                      Drill lines
-                    </button>
-                  )}
-                </div>
-              </div>
+            ) : summary.total === 0 ? (
+              <p className="text-sm text-muted">
+                {asked.repertoires === 'none' && asked.positions === 'none'
+                  ? 'Choose a repertoire or positions to train.'
+                  : 'Nothing to train in what is chosen: choose more above.'}
+              </p>
             ) : (
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className={primaryClass} onClick={() => void start()}>
-                  {repertoireId ? 'Train this repertoire' : 'Start training'}
-                </button>
-                {repertoireId && (
-                  <button type="button" className={buttonClass} onClick={() => navigate(`training?drill=${repertoireId}&from=training`)} title="Whole lines from the first move, as practice">
-                    Drill lines
-                  </button>
-                )}
-                {!repertoireId && (
-                  <>
-                    <button type="button" className={buttonClass} onClick={() => void start('repertoire_move')} disabled={summary.repertoireDue + summary.newToday === 0}>
-                      Repertoire only
+              <>
+                <QueueLine summary={summary} />
+                {summary.repertoireDue + summary.positionsDue + summary.newToday === 0 ? (
+                  <div className="space-y-3">
+                    <p className="text-sm text-muted">
+                      All done for today: each card comes back on the day it is due.
+                      {summary.fresh > 0 &&
+                        ` You have learned ${summary.newSeenToday} new today; ${summary.fresh} more ${summary.fresh === 1 ? 'is' : 'are'} waiting, and each one adds reviews over the coming days.`}
+                      {drillId ? ' Drilling lines is practice, any time.' : ''}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {summary.fresh > 0 && (
+                        <button type="button" className={buttonClass} onClick={() => void start(true)}>
+                          Learn more
+                        </button>
+                      )}
+                      {drillButton}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={primaryClass} onClick={() => void start()}>
+                      Start training
                     </button>
-                    <button type="button" className={buttonClass} onClick={() => void start('saved_position')} disabled={summary.positionsDue + summary.newToday === 0}>
-                      Positions only
-                    </button>
-                  </>
+                    {drillButton}
+                  </div>
                 )}
-              </div>
+              </>
             )}
           </section>
         )}
@@ -291,19 +363,114 @@ export function TrainingScreen() {
   );
 }
 
-/** How the last session went: "Session done: 3 lines, 7 of 8 answers right, 5 new moves learned." */
-function LastRun({ run }: { run: LineSessionResult & { stopped: boolean } }) {
-  if (run.asked + run.learned === 0) return null;
+/** How the last session went: "Session done: 3 lines, 7 of 8 answers right, 5 new moves learned, 2 of 3 positions solved." */
+function LastRun({ run }: { run: Run }) {
+  const positions = run.positions?.asked ?? 0;
+  if (run.asked + run.learned + positions === 0) return null;
   const parts = [
     run.lines > 0 && `${run.lines} line${run.lines === 1 ? '' : 's'}`,
     run.asked > 0 && `${run.right} of ${run.asked} answer${run.asked === 1 ? '' : 's'} right`,
     run.learned > 0 && `${run.learned} new move${run.learned === 1 ? '' : 's'} learned`,
+    positions > 0 && `${run.positions!.right} of ${positions} position${positions === 1 ? '' : 's'} solved`,
   ].filter(Boolean);
   return (
     <p role="status" className="rounded-xl bg-accent-soft px-5 py-3 text-sm">
       {run.stopped ? 'Session stopped: ' : 'Session done: '}
       {parts.join(', ')}.
     </p>
+  );
+}
+
+/**
+ * What to train now: any of the repertoires (each a toggle, with what it has due), and the saved
+ * positions in training, all, none, or those of one set or one category.
+ */
+function ScopePicker({ choices, scope, onChange }: { choices: TrainingChoices; scope: Scope; onChange(scope: Scope): void }) {
+  const all = choices.repertoires.map((r) => r.id);
+  const chosen = new Set(scope.repertoires === 'all' ? all : scope.repertoires.filter((id) => all.includes(id)));
+  const setRepertoires = (ids: Set<string>) => onChange({ ...scope, repertoires: all.every((id) => ids.has(id)) ? 'all' : all.filter((id) => ids.has(id)) });
+  const toggle = (id: string) => {
+    const next = new Set(chosen);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setRepertoires(next);
+  };
+  const positions = positionsChoice(scope, choices);
+  const row = 'flex flex-wrap items-center gap-2';
+  const label = 'w-24 shrink-0 text-sm text-muted';
+  const counts = (c: { due: number; fresh: number }) => `${c.due} to review, ${c.fresh} new`;
+  return (
+    <div className="space-y-3 border-b border-line pb-4" role="group" aria-label="What to train">
+      {choices.repertoires.length > 0 && (
+        <div className={row}>
+          <span className={label}>Repertoires</span>
+          {choices.repertoires.map((r) => {
+            const on = chosen.has(r.id);
+            return (
+              <button
+                key={r.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggle(r.id)}
+                title={`${r.name}: ${counts(r)}`}
+                className={`inline-flex max-w-64 items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${
+                  on ? 'border-accent bg-accent-soft text-text' : 'border-line text-muted hover:bg-surface-2 hover:text-text'
+                }`}
+              >
+                <SideDot color={r.color} />
+                <span className="truncate">{r.name}</span>
+                {r.due > 0 && <span className="shrink-0 text-xs tabular-nums text-muted">{r.due.toLocaleString('en')}</span>}
+              </button>
+            );
+          })}
+          <span className="text-xs text-muted">
+            <button type="button" className="hover:text-text hover:underline" onClick={() => setRepertoires(new Set(all))}>
+              All
+            </button>
+            {' · '}
+            <button type="button" className="hover:text-text hover:underline" onClick={() => setRepertoires(new Set())}>
+              None
+            </button>
+          </span>
+        </div>
+      )}
+      <div className={row}>
+        <span className={label}>Positions</span>
+        {choices.positions.total > 0 ? (
+          <select
+            aria-label="Positions to train"
+            value={positions}
+            onChange={(e) => onChange({ ...scope, positions: e.target.value })}
+            className="rounded-md border border-field bg-bg px-2 py-1 text-sm"
+          >
+            <option value="all">All in training ({choices.positions.total.toLocaleString('en')})</option>
+            <option value="none">None</option>
+            {choices.sets.length > 0 && (
+              <optgroup label="One set">
+                {choices.sets.map((set) => (
+                  <option key={set.id} value={`set:${set.id}`}>
+                    {set.name} ({set.total.toLocaleString('en')})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {choices.categories.length > 0 && (
+              <optgroup label="One category">
+                {choices.categories.map((c) => (
+                  <option key={c.name} value={`category:${c.name}`}>
+                    {c.name} ({c.total.toLocaleString('en')})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        ) : (
+          <span className="text-sm text-muted">
+            None in training yet: tick “In training” on a position, or add a whole set or list with “Add to training” on the Positions screen.
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -462,17 +629,20 @@ function Session({
       const correct = outcome.correct && !failed;
       await api.review(card.card.id, g, correct).catch((e: Error) => ws.toast(e.message, true));
       if (correct) setRight((r) => r + 1);
+      // How each position went the first time it came, for the session's summary.
+      const done = results.some((r) => r.saved.id === card.saved.id) ? results : [...results, { saved: card.saved, right: correct }];
+      setResults(done);
       const again = g === 1 && cards.filter((c) => c.card?.id === card.card.id).length < 3;
       // Reviewed now, so no longer new: it comes back to be answered, not shown (learn mode is once).
       if (again) setCards((list) => [...list, { ...card, card: { ...card.card, state: card.card.state === 0 ? 1 : card.card.state } }]);
-      if (index + 1 >= cards.length + (again ? 1 : 0)) onEnd([], false);
+      if (index + 1 >= cards.length + (again ? 1 : 0)) onEnd(done, false);
       else {
         // The answer goes with its card, in the same step: the next card never shows the last one's.
         setOutcome(null);
         setIndex(index + 1);
       }
     },
-    [card, outcome, failed, index, cards, onEnd, ws],
+    [card, outcome, failed, index, cards, onEnd, ws, results],
   );
 
   /** Practice: this position is done (`gotIt`: right the first time); on to the next, or the end. */

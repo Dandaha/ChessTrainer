@@ -2,7 +2,25 @@ import { createGame, playMove } from '@chess/chess-core';
 import { EngineError, scoreValue } from '@chess/chess-tools';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../../db/client.ts';
-import { review, stats, summary, trainingPrefs, trainingSession } from '../../db/training.ts';
+import { type TrainingScope, review, stats, summary, trainingChoices, trainingPrefs, trainingSession } from '../../db/training.ts';
+
+type Query = Record<string, string | undefined>;
+
+/**
+ * What to train, from the address: `repertoires` (all, none, or ids with commas), `positions` (all,
+ * none, set:<id> or category:<name>); or the older `repertoireId` and `type`.
+ */
+export function scopeOf(q: Query): TrainingScope {
+  const scope: TrainingScope = {};
+  if (q.repertoireId) scope.repertoireId = q.repertoireId;
+  if (q.type === 'repertoire_move' || q.type === 'saved_position') scope.type = q.type;
+  if (q.repertoires && q.repertoires !== 'all') scope.repertoireIds = q.repertoires === 'none' ? [] : q.repertoires.split(',').filter(Boolean);
+  const p = q.positions;
+  if (p === 'none') scope.positions = 'none';
+  else if (p?.startsWith('set:')) scope.positions = { setId: p.slice(4) };
+  else if (p?.startsWith('category:')) scope.positions = { category: p.slice(9) };
+  return scope;
+}
 import type { EngineService } from '../engineService.ts';
 import { bodies, parseBody } from '../validate.ts';
 
@@ -70,16 +88,19 @@ export function engineRoutes(app: FastifyInstance, db: Db, engines: EngineServic
   // Training ---------------------------------------------------------------------
   app.get('/api/training/summary', async (req) => {
     const { newPerDay, pause } = trainingPrefs(db);
-    return summary(db, new Date(), newPerDay, (req.query as { repertoireId?: string }).repertoireId || undefined, pause);
+    return summary(db, new Date(), newPerDay, scopeOf(req.query as Query), pause);
   });
 
   // A session: repertoire lines from the first move, then saved positions. `more`: another batch of new
   // cards past the day's number (always so with the pause off).
   app.get('/api/training/session', async (req) => {
-    const q = req.query as { repertoireId?: string; type?: 'repertoire_move' | 'saved_position'; more?: string };
+    const q = req.query as Query;
     const { newPerDay, pause } = trainingPrefs(db);
-    return trainingSession(db, { repertoireId: q.repertoireId || undefined, type: q.type, newPerDay, more: q.more === '1' || !pause });
+    return trainingSession(db, { ...scopeOf(q), newPerDay, more: q.more === '1' || !pause });
   });
+
+  // What can be chosen to train, with its counts.
+  app.get('/api/training/choices', async () => trainingChoices(db));
 
   app.post('/api/training/review', async (req, reply) => {
     const body = parseBody(bodies.review, req.body);

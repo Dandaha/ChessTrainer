@@ -1,4 +1,4 @@
-import { createSavedPosition } from '@chess/server/db/library.ts';
+import { addToSet, createSavedPosition, createSet, listSavedPositions } from '@chess/server/db/library.ts';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../src/App.tsx';
@@ -67,5 +67,22 @@ describe('the Positions screen', () => {
     // The details offer the same, for the keyboard.
     fireEvent.click(within(panel).getByRole('button', { name: 'Full screen' }));
     expect(within(await screen.findByRole('dialog', { name: 'All positions' })).getByRole('heading', { level: 1 }).textContent).toBe(order[next]);
+  });
+
+  it('puts a whole set in training at once, and undoes it', async () => {
+    const { db } = startServer();
+    const a = createSavedPosition(db, { fen: FENS[0]!, title: 'A' });
+    const b = createSavedPosition(db, { fen: FENS[1]!, title: 'B', inTraining: true });
+    createSavedPosition(db, { fen: FENS[2]!, title: 'Not in the set' });
+    const set = createSet(db, { name: 'Lesson' });
+    addToSet(db, set, [a.id, b.id]);
+    window.location.hash = `#/positions?set=${set}`;
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to training' }));
+    expect(await screen.findByText('Added 1 position to training (1 already were).')).toBeTruthy();
+    const inTraining = () => listSavedPositions(db, { inTraining: true }).positions.map((p) => p.title).sort();
+    expect(inTraining()).toEqual(['A', 'B']);
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(inTraining()).toEqual(['B']));
   });
 });

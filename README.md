@@ -170,10 +170,16 @@ database path.
   many were learned today and asks whether to keep learning, since each new move brings reviews
   over the coming days; **Learn more** on the overview does the same later in the day, and with
   *Ask before more* off it goes on without asking. Saved positions follow the lines once you
-  tick *In training*: you play the move and it is checked against
+  tick *In training* (or **Add to training** on the Positions screen, for every position of
+  the list on screen, a whole set at once): you play the move and it is checked against
   your written answer and against Stockfish (within half a pawn of the best move counts),
   graded by the result, then **Next** (Enter). **Esc** stops the session, which keeps every
-  answer given.
+  answer given, and the overview then says how it went.
+- **What to train** is chosen on the Training screen and kept for next time: any of the
+  repertoires (each a toggle showing how many of its moves are due), and the positions in
+  training, all of them, none, one set or one category. The counts and the session follow the
+  choice. *Train this repertoire* on a repertoire chooses that one alone; with one repertoire
+  chosen, **Drill lines** runs its whole lines as practice.
 - **Home** shows today's queue ("3 repertoire cards and 2 positions due today, plus 8 new");
   the Training screen also shows reviews per day, accuracy per repertoire and the weakest
   lines.

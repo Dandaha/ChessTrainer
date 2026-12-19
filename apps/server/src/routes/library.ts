@@ -36,6 +36,7 @@ import {
   listSets,
   listTrash,
   positionSources,
+  setInTraining,
   removeFromSet,
   removeGamesFromCollection,
   restoreGamesToCollection,
@@ -244,6 +245,10 @@ export function libraryRoutes(app: FastifyInstance, db: Db, options: { backupFol
     return savesOfPosition(db, q.fen ?? '', q.except);
   });
   app.get('/api/saved-positions/sources', async () => positionSources(db));
+  app.post('/api/saved-positions/training', async (req) => {
+    const body = parseBody(bodies.savedTraining, req.body);
+    return setInTraining(db, 'ids' in body ? { ids: body.ids } : { filters: body.filters }, body.inTraining);
+  });
   app.get('/api/saved-positions/:id', async (req, reply) => {
     const saved = getSavedPosition(db, (req.params as { id: string }).id);
     return saved ?? reply.code(404).send({ error: 'No such saved position.' });

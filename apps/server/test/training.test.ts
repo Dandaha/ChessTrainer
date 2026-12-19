@@ -1,14 +1,14 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { openDatabase, runMigrations } from '../db/client.ts';
-import { createSavedPosition, updateSavedPosition, updateSettings } from '../db/library.ts';
+import { addToSet, createSavedPosition, createSet, updateSavedPosition, updateSettings } from '../db/library.ts';
 import { addLine, createRepertoire, getEdges, reachesByMyMove, updateMove } from '../db/repertoire.ts';
 import { engineCache, trainingCards } from '../db/schema.ts';
 import { eq } from 'drizzle-orm';
-import { queue, review, stats, summary, trainingPrefs, trainingSession } from '../db/training.ts';
+import { queue, review, stats, summary, trainingChoices, trainingPrefs, trainingSession } from '../db/training.ts';
 import { buildApp } from '../src/app.ts';
 import { EngineService } from '../src/engineService.ts';
-import { firstAnswerMove } from '../src/routes/engine.ts';
+import { firstAnswerMove, scopeOf } from '../src/routes/engine.ts';
 
 function freshDb() {
   const { db } = openDatabase(':memory:');
@@ -282,6 +282,67 @@ describe('the day\'s counts for one repertoire', () => {
     expect(summary(db).total).toBe(4);
     expect(summary(db, new Date(), 20, black)).toMatchObject({ total: 2, newToday: 2, positionsDue: 0 });
     expect(queue(db, { repertoireId: black }).length).toBe(2);
+  });
+});
+
+describe('choosing what to train', () => {
+  function library() {
+    const db = freshDb();
+    const white = createRepertoire(db, { name: 'London', color: 'white' });
+    const black = createRepertoire(db, { name: 'Sicilian', color: 'black' });
+    const other = createRepertoire(db, { name: 'French', color: 'black' });
+    addLine(db, white, START, ['d4', 'd5', 'Bf4']);
+    addLine(db, black, START, ['e4', 'c5', 'Nf3', 'd6']);
+    addLine(db, other, START, ['e4', 'e6']);
+    const backRank = createSavedPosition(db, { fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', title: 'Back rank', category: 'Tactic', inTraining: true });
+    const ending = createSavedPosition(db, { fen: '8/8/8/4k3/8/8/4P3/4K3 w - - 0 1', title: 'Pawn ending', category: 'endgame', inTraining: true });
+    createSavedPosition(db, { fen: '8/8/8/4k3/8/8/4P3/4K3 b - - 0 1', title: 'Not in training', category: 'Endgame' });
+    const lesson = createSet(db, { name: 'Lesson' });
+    addToSet(db, lesson, [backRank.id]);
+    return { db, white, black, other, lesson, backRank, ending };
+  }
+
+  it('trains any repertoires together, with all the positions, some or none', () => {
+    const { db, white, black, lesson } = library();
+    const reps = (scope: Parameters<typeof trainingSession>[1]) =>
+      trainingSession(db, { newPerDay: 20, ...scope }).lines.map((l) => l.repertoire.name);
+    const titles = (scope: Parameters<typeof trainingSession>[1]) =>
+      trainingSession(db, { newPerDay: 20, ...scope }).positions.map((p) => p.saved.title).sort();
+    expect(reps({ repertoireIds: [white, black] }).sort()).toEqual(['London', 'Sicilian']);
+    expect(titles({ repertoireIds: [white, black] })).toEqual(['Back rank', 'Pawn ending']);
+    expect(reps({ repertoireIds: [], positions: { setId: lesson } })).toEqual([]);
+    expect(titles({ repertoireIds: [], positions: { setId: lesson } })).toEqual(['Back rank']);
+    // A category by its name, whatever its case; a position out of training never comes.
+    expect(titles({ positions: { category: 'ENDGAME' } })).toEqual(['Pawn ending']);
+    expect(titles({ repertoireIds: [black], positions: 'none' })).toEqual([]);
+    // The counts say the same.
+    expect(summary(db, new Date(), 20, { repertoireIds: [white, black], positions: 'none' }).total).toBe(3);
+    expect(summary(db, new Date(), 20, { repertoireIds: [], positions: { setId: lesson } })).toMatchObject({ total: 1, repertoireDue: 0 });
+  });
+
+  it('lists what can be chosen, with each one’s counts', () => {
+    const { db, lesson } = library();
+    const choices = trainingChoices(db);
+    // White's 1.d4 is no card: Bf4 alone for the London.
+    expect(choices.repertoires.map((r) => [r.name, r.total, r.fresh])).toEqual([
+      ['French', 1, 1],
+      ['Sicilian', 2, 2],
+      ['London', 1, 1],
+    ]);
+    expect(choices.positions).toEqual({ due: 0, fresh: 2, total: 2 });
+    expect(choices.sets).toEqual([{ id: lesson, name: 'Lesson', due: 0, fresh: 1, total: 1 }]);
+    // "endgame" was saved as the Endgame category already there.
+    expect(choices.categories.map((c) => [c.name, c.total])).toEqual([
+      ['Endgame', 1],
+      ['Tactic', 1],
+    ]);
+  });
+
+  it('reads the choice from the address', () => {
+    expect(scopeOf({})).toEqual({});
+    expect(scopeOf({ repertoires: 'a,b', positions: 'set:s1' })).toEqual({ repertoireIds: ['a', 'b'], positions: { setId: 's1' } });
+    expect(scopeOf({ repertoires: 'none', positions: 'category:Rook endings' })).toEqual({ repertoireIds: [], positions: { category: 'Rook endings' } });
+    expect(scopeOf({ repertoires: 'all', positions: 'none', type: 'bogus' })).toEqual({ positions: 'none' });
   });
 });
 

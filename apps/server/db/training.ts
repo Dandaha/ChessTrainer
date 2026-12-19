@@ -5,7 +5,7 @@ import { type Card, type Grade, Rating, State, createEmptyCard, fsrs } from 'ts-
 import type { Db } from './client.ts';
 import { type SavedPosition, getSavedPosition, getSettings } from './library.ts';
 import { getEdges, listRepertoires } from './repertoire.ts';
-import { positions, repertoireMoves, repertoires, savedPositions, trainingCards, trainingReviews } from './schema.ts';
+import { positionSetItems, positionSets, positions, repertoireMoves, repertoires, savedPositions, trainingCards, trainingReviews } from './schema.ts';
 
 /**
  * Spaced repetition with FSRS. A card is one thing to remember: a main-line
@@ -86,10 +86,37 @@ export function syncCards(db: Db, now = new Date()): void {
   });
 }
 
+/** Which saved positions in training a session asks: all of them, none, or those in one set or one category. */
+export type PositionScope = 'all' | 'none' | { setId: string } | { category: string };
+
+/** What a session trains (Training's "What to train"): the moves of some repertoires, and some saved positions. */
+export interface TrainingScope {
+  /** The repertoires whose moves are asked: every one when not given, none when empty. */
+  repertoireIds?: string[];
+  /** Every saved position in training unless said otherwise. */
+  positions?: PositionScope;
+  /** The older ways to say it: one repertoire (its moves alone), or one kind of card. */
+  repertoireId?: string;
+  type?: 'repertoire_move' | 'saved_position';
+}
+
+function resolveScope(scope: TrainingScope): { repertoireIds?: string[]; positions: PositionScope } {
+  let repertoireIds = scope.repertoireIds;
+  let positions = scope.positions ?? 'all';
+  if (scope.repertoireId) {
+    repertoireIds = [scope.repertoireId];
+    positions = 'none';
+  }
+  if (scope.type === 'repertoire_move') positions = 'none';
+  if (scope.type === 'saved_position') repertoireIds = [];
+  return { repertoireIds, positions };
+}
+
 /** Cards whose target still counts: the move is still a main move of mine, the save is still in training. */
-function activeCards(db: Db, filter: { repertoireId?: string; type?: 'repertoire_move' | 'saved_position' } = {}): CardRow[] {
+function activeCards(db: Db, scope: TrainingScope = {}): CardRow[] {
+  const { repertoireIds, positions: which } = resolveScope(scope);
   const startKey = positionKey(START_FEN);
-  const rep = db
+  const rep = repertoireIds?.length === 0 ? [] : db
     .select({ card: trainingCards, fromKey: positions.fenKey, color: repertoires.color })
     .from(trainingCards)
     .innerJoin(repertoireMoves, eq(repertoireMoves.id, trainingCards.targetId))
@@ -101,7 +128,7 @@ function activeCards(db: Db, filter: { repertoireId?: string; type?: 'repertoire
         eq(repertoireMoves.isMyMove, true),
         eq(repertoireMoves.isMain, true),
         isNull(repertoires.deletedAt),
-        filter.repertoireId ? eq(repertoires.id, filter.repertoireId) : undefined,
+        repertoireIds ? inArray(repertoires.id, repertoireIds) : undefined,
       ),
     )
     .all()
@@ -109,16 +136,29 @@ function activeCards(db: Db, filter: { repertoireId?: string; type?: 'repertoire
     .filter((r) => !(r.color === 'white' && r.fromKey === startKey))
     .map((r) => r.card);
   const saved =
-    filter.repertoireId || filter.type === 'repertoire_move'
+    which === 'none'
       ? []
       : db
           .select({ card: trainingCards })
           .from(trainingCards)
           .innerJoin(savedPositions, eq(savedPositions.id, trainingCards.targetId))
-          .where(and(eq(trainingCards.targetType, 'saved_position'), eq(savedPositions.inTraining, true), isNull(savedPositions.deletedAt)))
+          .where(
+            and(
+              eq(trainingCards.targetType, 'saved_position'),
+              eq(savedPositions.inTraining, true),
+              isNull(savedPositions.deletedAt),
+              typeof which === 'object' && 'setId' in which
+                ? inArray(
+                    savedPositions.id,
+                    db.select({ id: positionSetItems.savedPositionId }).from(positionSetItems).where(eq(positionSetItems.setId, which.setId)),
+                  )
+                : undefined,
+              typeof which === 'object' && 'category' in which ? sql`lower(${savedPositions.category}) = lower(${which.category})` : undefined,
+            ),
+          )
           .all()
           .map((r) => r.card);
-  return filter.type === 'saved_position' ? saved : [...rep, ...saved];
+  return [...rep, ...saved];
 }
 
 /**
@@ -339,10 +379,10 @@ function isDue(card: CardRow, now: Date): boolean {
   return card.state === State.Review ? card.due <= endOfDay(now) : card.due <= now.toISOString();
 }
 
-/** The day's counts: of everything, or (`repertoireId`) of one repertoire, as its session will show. */
-export function summary(db: Db, now = new Date(), newPerDay = 20, repertoireId?: string, pause = true): QueueSummary {
+/** The day's counts: of everything, or of what is chosen to train (a scope, or one repertoire's id), as its session will show. */
+export function summary(db: Db, now = new Date(), newPerDay = 20, scope: TrainingScope | string = {}, pause = true): QueueSummary {
   syncCards(db, now);
-  const cards = activeCards(db, { repertoireId });
+  const cards = activeCards(db, typeof scope === 'string' ? { repertoireId: scope } : scope);
   const due = cards.filter((c) => isDue(c, now));
   const fresh = cards.filter((c) => c.state === 0).length;
   const seenToday = newSeenToday(db, now);
@@ -357,14 +397,90 @@ export function summary(db: Db, now = new Date(), newPerDay = 20, repertoireId?:
   };
 }
 
+/** What a count says of a group of cards: due today, not learned yet, in all. */
+export interface CardCounts {
+  due: number;
+  fresh: number;
+  total: number;
+}
+
+/** What can be chosen to train, each with its counts for today: Training's "What to train". */
+export interface TrainingChoices {
+  repertoires: ({ id: string; name: string; color: Color } & CardCounts)[];
+  /** Every saved position in training. */
+  positions: CardCounts;
+  /** The sets and categories that hold positions in training. */
+  sets: ({ id: string; name: string } & CardCounts)[];
+  categories: ({ name: string } & CardCounts)[];
+}
+
+export function trainingChoices(db: Db, now = new Date()): TrainingChoices {
+  syncCards(db, now);
+  const cards = activeCards(db);
+  const counts = (list: CardRow[]): CardCounts => ({
+    due: list.filter((c) => isDue(c, now)).length,
+    fresh: list.filter((c) => c.state === 0).length,
+    total: list.length,
+  });
+  const moveRepertoire = new Map(
+    db
+      .select({ id: repertoireMoves.id, repertoireId: repertoireMoves.repertoireId })
+      .from(repertoireMoves)
+      .where(and(eq(repertoireMoves.isMyMove, true), eq(repertoireMoves.isMain, true)))
+      .all()
+      .map((m) => [m.id, m.repertoireId]),
+  );
+  const group = <K>(list: CardRow[], keyOf: (c: CardRow) => K[]): Map<K, CardRow[]> => {
+    const groups = new Map<K, CardRow[]>();
+    for (const c of list) for (const k of keyOf(c)) groups.set(k, [...(groups.get(k) ?? []), c]);
+    return groups;
+  };
+  const byRepertoire = group(
+    cards.filter((c) => c.targetType === 'repertoire_move'),
+    (c) => [moveRepertoire.get(c.targetId)].filter((id): id is string => !!id),
+  );
+  const saved = cards.filter((c) => c.targetType === 'saved_position');
+  const setsOf = new Map<string, { id: string; name: string }[]>();
+  for (const row of db
+    .select({ savedId: positionSetItems.savedPositionId, id: positionSets.id, name: positionSets.name })
+    .from(positionSetItems)
+    .innerJoin(positionSets, eq(positionSets.id, positionSetItems.setId))
+    .where(isNull(positionSets.deletedAt))
+    .all())
+    setsOf.set(row.savedId, [...(setsOf.get(row.savedId) ?? []), { id: row.id, name: row.name }]);
+  const categoryOf = new Map(
+    db
+      .select({ id: savedPositions.id, category: savedPositions.category })
+      .from(savedPositions)
+      .where(and(eq(savedPositions.inTraining, true), isNull(savedPositions.deletedAt)))
+      .all()
+      .map((r) => [r.id, r.category]),
+  );
+  const setNames = new Map([...setsOf.values()].flat().map((set) => [set.id, set.name]));
+  const bySet = group(saved, (c) => (setsOf.get(c.targetId) ?? []).map((set) => set.id));
+  // A category by its name whatever its case, shown as first met.
+  const categoryNames = new Map<string, string>();
+  const byCategory = group(saved, (c) => {
+    const name = categoryOf.get(c.targetId);
+    if (!name) return [];
+    const key = name.toLowerCase();
+    if (!categoryNames.has(key)) categoryNames.set(key, name);
+    return [key];
+  });
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  return {
+    repertoires: listRepertoires(db).map((r) => ({ id: r.id, name: r.name, color: r.color, ...counts(byRepertoire.get(r.id) ?? []) })),
+    positions: counts(saved),
+    sets: [...bySet].map(([id, list]) => ({ id, name: setNames.get(id) ?? '', ...counts(list) })).sort(byName),
+    categories: [...byCategory].map(([key, list]) => ({ name: categoryNames.get(key)!, ...counts(list) })).sort(byName),
+  };
+}
+
 /**
  * The cards to show now: those due (learning steps of a few minutes included),
  * then new ones up to the day's limit, shallowest lines first.
  */
-export function queue(
-  db: Db,
-  options: { now?: Date; newPerDay?: number; repertoireId?: string; type?: 'repertoire_move' | 'saved_position'; limit?: number } = {},
-): CardDetail[] {
+export function queue(db: Db, options: TrainingScope & { now?: Date; newPerDay?: number; limit?: number } = {}): CardDetail[] {
   const now = options.now ?? new Date();
   const limit = options.limit ?? 200;
   syncCards(db, now);
@@ -453,11 +569,9 @@ export interface TrainingSession {
  */
 export function trainingSession(
   db: Db,
-  options: {
+  options: TrainingScope & {
     now?: Date;
     newPerDay?: number;
-    repertoireId?: string;
-    type?: 'repertoire_move' | 'saved_position';
     /** Past the day's number: another batch of that many new cards, asked for (or the pause is off). */
     more?: boolean;
   } = {},
@@ -467,9 +581,11 @@ export function trainingSession(
   const seen = newSeenToday(db, now);
   const perDay = options.newPerDay ?? 20;
   const newLeft = options.more ? perDay : Math.max(0, perDay - seen);
-  const moveCards = options.type === 'saved_position' ? [] : activeCards(db, { repertoireId: options.repertoireId, type: 'repertoire_move' });
-  const withPositions = options.type !== 'repertoire_move' && !options.repertoireId;
-  const freshPositions = withPositions ? activeCards(db, { type: 'saved_position' }).filter((c) => c.state === 0).length : 0;
+  const scope = resolveScope(options);
+  const moveCards = activeCards(db, { repertoireIds: scope.repertoireIds, positions: 'none' });
+  const positionScope: TrainingScope = { repertoireIds: [], positions: scope.positions };
+  const withPositions = scope.positions !== 'none';
+  const freshPositions = withPositions ? activeCards(db, positionScope).filter((c) => c.state === 0).length : 0;
   const freshMoves = moveCards.filter((c) => c.state === 0).length;
   // The day's new slots, moves and positions turn about.
   let forMoves = 0;
@@ -490,7 +606,7 @@ export function trainingSession(
   // Slots the moves did not fill go to positions.
   const positionSlots = Math.min(freshPositions, newLeft - newAsked);
   const positionCards = withPositions
-    ? queue(db, { now, type: 'saved_position', newPerDay: seen + positionSlots }).filter((c): c is PositionCardDetail => c.kind === 'saved_position')
+    ? queue(db, { ...positionScope, now, newPerDay: seen + positionSlots }).filter((c): c is PositionCardDetail => c.kind === 'saved_position')
     : [];
   return { lines, positions: positionCards };
 }

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { addToSet, createSavedPosition, createSet } from '@chess/server/db/library.ts';
 import { App } from '../src/App.tsx';
 import { startServer } from './server.ts';
 
@@ -218,4 +219,42 @@ describe('new moves past the day’s number', () => {
     expect(screen.queryByText(/new moves today/)).toBeNull();
     expect((await stats(app)).byRepertoire[0]).toMatchObject({ cards: 4, reviews: 4 });
   }, 30_000);
+});
+
+describe('choosing what to train', () => {
+  it('trains the repertoires chosen and the positions of one set, and remembers the choice', async () => {
+    const { app, db } = startServer();
+    await sicilian(app); // c5 and d6
+    const { id: london } = (await app.inject({ method: 'POST', url: '/api/repertoires', payload: { name: 'London', color: 'white' } })).json();
+    await app.inject({ method: 'POST', url: `/api/repertoires/${london}/line`, payload: { sans: ['d4', 'd5', 'Bf4'] } }); // Bf4
+    const backRank = createSavedPosition(db, { fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', title: 'Back rank', answer: 'Rd8#', inTraining: true });
+    createSavedPosition(db, { fen: '8/8/8/4k3/8/8/4P3/4K3 w - - 0 1', title: 'Pawn ending', inTraining: true });
+    const lesson = createSet(db, { name: 'Lesson' });
+    addToSet(db, lesson, [backRank.id]);
+    render(<App />);
+    expect(await screen.findByText(/5 new to learn/)).toBeTruthy();
+
+    // One repertoire off, the positions of one set only, then no repertoire at all.
+    const londonChip = await screen.findByRole('button', { name: /London/ });
+    expect(londonChip.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(londonChip);
+    expect(await screen.findByText(/4 new to learn/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Positions to train'), { target: { value: `set:${lesson}` } });
+    expect(await screen.findByText(/3 new to learn/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'None' }));
+    expect(await screen.findByText(/1 new to learn/)).toBeTruthy();
+
+    // The session is that set's position alone, and its summary says how it went.
+    fireEvent.click(screen.getByRole('button', { name: 'Start training' }));
+    await screen.findByText('Back rank');
+    type('Rd8#');
+    await screen.findByRole('button', { name: /Finish/ });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(await screen.findByText(/Session done: 1 of 1 position solved\./)).toBeTruthy();
+
+    // Back later: the same choice.
+    await reopenTraining();
+    expect((await screen.findByLabelText<HTMLSelectElement>('Positions to train')).value).toBe(`set:${lesson}`);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Sicilian/ }).getAttribute('aria-pressed')).toBe('false'));
+  });
 });

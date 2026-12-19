@@ -119,6 +119,22 @@ export const bodies = {
   // Saved positions, settings, trash
   savedPosition,
   savedPositionUpdate: savedPosition.omit({ fen: true }).partial(),
+  /** Every position of a list (by its filters) or the ones named, in or out of training. */
+  savedTraining: z.union([
+    z.object({
+      filters: z.object({
+        q: z.string().max(500).optional(),
+        category: z.string().max(40).optional(),
+        tag: z.string().max(100).optional(),
+        setId: id.optional(),
+        inTraining: z.boolean().optional(),
+        source: z.enum(['game', 'other']).optional(),
+        since: z.string().max(40).optional(),
+      }),
+      inTraining: z.boolean(),
+    }),
+    z.object({ ids, inTraining: z.boolean() }),
+  ]),
   settings: z.object({
     lichessUsername: username.nullable().optional(),
     chesscomUsername: username.nullable().optional(),

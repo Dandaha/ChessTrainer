@@ -2,7 +2,22 @@ import { useSyncExternalStore } from 'react';
 import type { GameDetail, GameFilters, GameSort, GameSummary, ImportEvent, ImportProgress, ImportReport, MoveStat } from '@chess/server/db/games.ts';
 import type { Color, Priority, RepEdge, RepertoireCheck } from '@chess/chess-core';
 import type { RepertoireSummary } from '@chess/server/db/repertoire.ts';
-import type { CardDetail, PositionCardDetail, QueueSummary, TrainingLine, TrainingSession, TrainingStats, TrainingStep } from '@chess/server/db/training.ts';
+import type {
+  CardDetail,
+  PositionCardDetail,
+  QueueSummary,
+  TrainingChoices,
+  TrainingLine,
+  TrainingSession,
+  TrainingStats,
+  TrainingStep,
+} from '@chess/server/db/training.ts';
+
+/**
+ * What to train, as the address says it: `repertoires` all, none or ids with commas; `positions` all,
+ * none, `set:<id>` or `category:<name>`.
+ */
+export type TrainingScopeQuery = { repertoires?: string; positions?: string; repertoireId?: string; type?: 'repertoire_move' | 'saved_position' };
 import type {
   ConceptCategory,
   ConceptInput,
@@ -57,6 +72,7 @@ export type {
   Analysis,
   CardDetail,
   PositionCardDetail,
+  TrainingChoices,
   TrainingLine,
   TrainingSession,
   TrainingStep,
@@ -261,6 +277,9 @@ export const api = {
   /** Sources typed for saves before, most used first: suggestions for the Source field. */
   positionSources: () => call<string[]>('GET', '/api/saved-positions/sources'),
   savePosition: (input: SavedPositionInput) => call<SavedPosition>('POST', '/api/saved-positions', input),
+  /** Every position of a list (all its pages), or the ones named, in or out of training; says which changed. */
+  setInTraining: (which: { filters: SavedPositionFilters } | { ids: string[] }, inTraining: boolean) =>
+    call<{ changed: string[]; matched: number }>('POST', '/api/saved-positions/training', { ...which, inTraining }),
   updateSavedPosition: (id: string, changes: Partial<SavedPositionInput>) =>
     call<SavedPosition>('PUT', `/api/saved-positions/${id}`, changes),
   deleteSavedPosition: (id: string) => call('DELETE', `/api/saved-positions/${id}`),
@@ -331,10 +350,13 @@ export const api = {
   engineStreamUrl: (fen: string, multipv = 3, history?: { startFen: string; moves: string[] }, settings: { depth?: number; elo?: number | null } = {}) =>
     `/api/engine/stream${query({ fen, multipv, start: history?.startFen, moves: history?.moves.join(','), depth: settings.depth, elo: settings.elo ?? undefined })}`,
 
-  trainingSummary: (repertoireId?: string) => call<QueueSummary>('GET', `/api/training/summary${query({ repertoireId })}`),
+  /** The day's counts, of everything or of what is chosen to train. */
+  trainingSummary: (scope: TrainingScopeQuery = {}) => call<QueueSummary>('GET', `/api/training/summary${query(scope)}`),
   /** A session: repertoire lines from the first move, then saved positions. */
-  trainingSession: ({ more, ...filter }: { repertoireId?: string; type?: 'repertoire_move' | 'saved_position'; more?: boolean } = {}) =>
-    call<TrainingSession>('GET', `/api/training/session${query({ ...filter, more: more ? 1 : undefined })}`),
+  trainingSession: ({ more, ...scope }: TrainingScopeQuery & { more?: boolean } = {}) =>
+    call<TrainingSession>('GET', `/api/training/session${query({ ...scope, more: more ? 1 : undefined })}`),
+  /** What can be chosen to train, with each one's counts. */
+  trainingChoices: () => call<TrainingChoices>('GET', '/api/training/choices'),
   review: (cardId: string, rating: 1 | 2 | 3 | 4, correct: boolean) => call('POST', '/api/training/review', { cardId, rating, correct }),
   trainingStats: () => call<TrainingStats>('GET', '/api/training/stats'),
   checkMove: (fen: string, uci: string, answer?: string | null) =>
