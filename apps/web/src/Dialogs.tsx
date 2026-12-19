@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { readTextFile } from './files.ts';
 import { FileButton, buttonClass, primaryClass } from './components/ui.tsx';
 
@@ -16,11 +16,13 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
  * What every dialog does, as the WAI-ARIA dialog pattern asks: Escape closes the top one only, Tab
  * stays inside it, and when it closes the focus goes back to where it was.
  */
-export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () => void): void {
+export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () => void): () => boolean {
   const close = useRef(onClose);
   close.current = onClose;
+  const self = useRef<symbol | null>(null);
   useEffect(() => {
     const me = Symbol('dialog');
+    self.current = me;
     openDialogs.push(me);
     const before = document.activeElement as HTMLElement | null;
     // Focus something inside unless the dialog already did (an input it focuses itself).
@@ -58,6 +60,8 @@ export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () 
       if (before && document.contains(before)) before.focus();
     };
   }, [ref]);
+  // Whether this dialog is the top one: a full-screen one's own keys stay quiet under another.
+  return useCallback(() => self.current !== null && openDialogs.at(-1) === self.current, []);
 }
 
 /**

@@ -37,6 +37,7 @@ export type SettingsUpdate = { [K in keyof Settings]?: Settings[K] | null };
 
 export type {
   GameSort,
+  SavedPositionFilters,
   Backup,
   PositionCategory,
   Annotations,

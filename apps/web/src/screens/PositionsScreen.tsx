@@ -1,6 +1,7 @@
 import { START_FEN, answerProblem, mainlineFrom, parseGame, positionKey } from '@chess/chess-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type PositionCategory, type PositionSetSummary, type SavedPosition, api } from '../api.ts';
+import { type PositionCategory, type PositionSetSummary, type SavedPosition, type SavedPositionFilters, api } from '../api.ts';
+import { PositionListViewer } from '../components/PositionViewer.tsx';
 import { SourceInput } from '../components/SourceInput.tsx';
 import { MiniBoard } from '../components/MiniBoard.tsx';
 import { CategoryList, CategorySelect } from '../components/CategorySelect.tsx';
@@ -41,6 +42,15 @@ const LISTS = [
   { id: 'recent', label: 'Saved in the last 30 days' },
   { id: 'games', label: 'Saved from games' },
 ];
+
+/** What one of the side lists asks for (a set's id is a filter of its own). */
+function listFilter(list: string): SavedPositionFilters {
+  return {
+    inTraining: list === 'training' ? true : undefined,
+    source: list === 'games' ? 'game' : undefined,
+    since: list === 'recent' ? new Date(Date.now() - 30 * 86_400_000).toISOString() : undefined,
+  };
+}
 
 export function PositionsScreen() {
   const ws = useWorkspace();
@@ -85,8 +95,16 @@ export function PositionsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(route.params.get('open'));
   const [refresh, setRefresh] = useState(0);
-  // How many positions are saved in all, whatever list or filter is open (as All games on Games).
-  const [allCount, setAllCount] = useState<number | null>(null);
+  // Everything that picks the positions on screen but the page: the list or set, the search, the filters.
+  const shownFilters = (): SavedPositionFilters => ({
+    ...listFilter(list),
+    q: q || undefined,
+    category: category || undefined,
+    tag: tag || undefined,
+    setId: setId || undefined,
+  });
+  // How many positions each list holds, whatever list or filter is open (as All games on Games).
+  const [listCounts, setListCounts] = useState<Record<string, number> | null>(null);
   const reload = useCallback(() => setRefresh((n) => n + 1), []);
   const askText = useAskText();
 
@@ -113,9 +131,8 @@ export function PositionsScreen() {
       .catch(() => {});
     api.positionCategories().then(setCategories).catch(() => {});
     api.tags('saved_position').then(setTagOptions).catch(() => {});
-    api
-      .savedPositions({ limit: 1 })
-      .then((d) => setAllCount(d.total))
+    Promise.all(LISTS.map((l) => api.savedPositions({ ...listFilter(l.id), limit: 1 }).then((d) => [l.id, d.total] as const)))
+      .then((counts) => setListCounts(Object.fromEntries(counts)))
       .catch(() => {});
   }, [refresh]);
 
@@ -124,13 +141,7 @@ export function PositionsScreen() {
     const timer = setTimeout(() => {
       api
         .savedPositions({
-          q: q || undefined,
-          category: category || undefined,
-          tag: tag || undefined,
-          setId: setId || undefined,
-          inTraining: list === 'training' ? true : undefined,
-          source: list === 'games' ? 'game' : undefined,
-          since: list === 'recent' ? new Date(Date.now() - 30 * 86_400_000).toISOString() : undefined,
+          ...shownFilters(),
           limit: setId ? 5000 : LIMIT,
           offset: setId ? 0 : offset,
         })
@@ -165,6 +176,26 @@ export function PositionsScreen() {
   };
 
   const open = data?.positions.find((p) => p.id === openId);
+
+  // Full screen, one position at a time, through the whole list on screen (every page of it).
+  const [viewing, setViewing] = useState<{ filters: SavedPositionFilters; total: number; start: number; heading: string } | null>(null);
+  const firstShown = setId ? 0 : offset;
+  const view = (start: number) => {
+    if (!data?.total) return;
+    const heading = [
+      currentSet?.name ?? LISTS.find((l) => l.id === list)?.label ?? 'Positions',
+      category,
+      tag && `#${tag}`,
+      q.trim() && `“${q.trim()}”`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    setViewing({ filters: shownFilters(), total: data.total, start, heading });
+  };
+  // A double click opens the card its first click was on: that click opens the details beside the
+  // list, which can move the cards before the second one lands.
+  const clicked = useRef<number | null>(null);
+  const openIndex = data?.positions.findIndex((p) => p.id === openId) ?? -1;
 
   // A position set up by hand: first the board (pieces, whose move, castling, en passant, counters),
   // then its details. Going back to the board keeps the details typed so far.
@@ -247,7 +278,7 @@ export function PositionsScreen() {
       <div className="flex min-h-0 flex-1">
         <aside className="w-56 shrink-0 space-y-4 overflow-y-auto border-r border-line p-3">
           <SideList
-            items={LISTS.map((l) => (l.id === 'all' && allCount !== null ? { ...l, count: allCount } : l))}
+            items={LISTS.map((l) => (listCounts ? { ...l, count: listCounts[l.id] } : l))}
             activeId={list}
             onSelect={chooseList}
           />
@@ -307,10 +338,24 @@ export function PositionsScreen() {
             </Empty>
           )}
           {/* Cards between 11 and 16rem: a lone card does not stretch across a narrow column. */}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,16rem))] gap-3">
+          <div
+            className="grid grid-cols-[repeat(auto-fill,minmax(11rem,16rem))] gap-3"
+            onDoubleClick={() => clicked.current !== null && view(clicked.current)}
+          >
             {data?.positions.map((p, i) => (
               <div key={p.id} className={`group overflow-hidden rounded-xl border bg-surface ${p.id === openId ? 'border-accent' : 'border-line'}`}>
-                <button type="button" onClick={() => setOpenId(p.id)} className="block w-full text-left" aria-label={`Open ${p.title}`}>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    // The second click of a double click is not a new choice, wherever it landed.
+                    if (event.detail > 1) return;
+                    clicked.current = firstShown + i;
+                    setOpenId(p.id);
+                  }}
+                  className="block w-full text-left"
+                  aria-label={`Open ${p.title}`}
+                  title="Double-click to see it full screen"
+                >
                   <MiniBoard fen={p.fen} flipped={p.sideToSolve === 'black'} />
                   <div className="space-y-0.5 p-2">
                     {/* Two lines for a title before it is cut: "Opera Game: the queen sacrifice" reads whole. */}
@@ -374,9 +419,23 @@ export function PositionsScreen() {
               if (route.params.get('open')) navigate('positions');
             }}
             onChanged={reload}
+            onView={openIndex >= 0 ? () => view(firstShown + openIndex) : undefined}
           />
         )}
       </div>
+
+      {viewing && (
+        <PositionListViewer
+          {...viewing}
+          onClose={(last) => {
+            setViewing(null);
+            if (!last) return;
+            // Back on the list at the last one seen: its page, its details open.
+            if (!setId) setOffset(Math.floor(last.index / LIMIT) * LIMIT);
+            setOpenId(last.id);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -387,12 +446,15 @@ function PositionDetail({
   sets,
   onClose,
   onChanged,
+  onView,
 }: {
   id: string;
   initial?: SavedPosition;
   sets: PositionSetSummary[];
   onClose(): void;
   onChanged(): void;
+  /** Full screen from this position, on through the list it is in; not offered when it is not in the list on screen. */
+  onView?: () => void;
 }) {
   const ws = useWorkspace();
   const [saved, setSaved] = useState<SavedPosition | null>(initial ?? null);
@@ -487,6 +549,11 @@ function PositionDetail({
         <button type="button" className={primaryClass} onClick={() => ws.openFen(saved.fen, saved.sideToSolve)}>
           Open on board
         </button>
+        {onView && (
+          <button type="button" className={buttonClass} onClick={onView} title="Full screen, then on through the list (double-click a card does the same)">
+            Full screen
+          </button>
+        )}
         <button type="button" className={buttonClass} onClick={async () => download(await boardPng(saved.fen, saved.sideToSolve === 'black'), `${safeFileName(saved.title)}.png`)}>
           Download image
         </button>

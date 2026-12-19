@@ -103,6 +103,12 @@ database path.
   title, category, tags, notes, key idea, answer, set and training in one go. Repetitions
   before the position are not kept: they belong to a game, not a position, so a position
   where they matter is best saved from its game.
+- **Positions screen**: each list says how many positions it holds. **Double-click** a
+  position (or **Full screen** in its details) to go through the list on screen full size,
+  one position at a time: a big board to try moves on (**R** puts the pieces back), the
+  title, source, category, difficulty, tags and notes in view, the key idea and answer
+  behind **Enter**, and **←** **→** for the previous and next one. **Esc** goes back to the
+  list at the last one seen.
 - **Sets**: ordered groups of saved positions, with **Present** (full screen, reveal the
   idea when you choose), **Solve** (the positions one by one as puzzles, checked as in
   training but as practice only, then a summary with the missed ones to try again), a
