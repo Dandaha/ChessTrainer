@@ -1,4 +1,4 @@
-import { type Color, type MoveNode, answerLine, createGame, describeGameEnd, gameEnd, lineLabel, moveSpellings, playMove } from '@chess/chess-core';
+import { type Color, type MoveNode, answerLine, createGame, markedAnswerLine, describeGameEnd, gameEnd, lineLabel, moveSpellings, playMove } from '@chess/chess-core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { dialogOpen } from '../Dialogs.tsx';
 import {
@@ -595,6 +595,10 @@ function Session({
   const card = cards[index];
   const solution = useMemo(() => (card?.kind === 'saved_position' ? answerLine(card.saved.fen, card.saved.answer) : []), [card]);
   const multi = solution.length > 1;
+  // The line as written in the answer, its marks kept ("1.Re8+! Rxe8 2.Rxe8#"), to show.
+  const marks = useMemo(() => (card?.kind === 'saved_position' ? markedAnswerLine(card.saved.fen, card.saved.answer).map((m) => m.mark) : []), [card]);
+  const written = (from: number, to = solution.length) =>
+    lineLabel(solution.slice(from, to).map((n, i) => ({ ply: n.ply, san: n.san + (marks[from + i] ?? '') })));
   /** The position before the solution's move number `p` (0: the saved position itself). */
   const positionBefore = (p: number) => (p === 0 ? at(card!.saved.fen) : solution[p - 1]!);
 
@@ -772,7 +776,7 @@ function Session({
   async function playSolutionMove(played: MoveNode) {
     if (!card || card.kind !== 'saved_position' || !node) return;
     const expected = solution[progress]!;
-    const whole = lineLabel(solution);
+    const whole = written(0);
     const finish = () =>
       setOutcome({
         correct: true,
@@ -802,7 +806,7 @@ function Session({
     try {
       const result = await api.checkMove(node.fen, played.uci, expected.san);
       const rest = solution.slice(progress);
-      const solutionShown = { text: `The line: ${lineLabel(rest)}`, uci: expected.uci };
+      const solutionShown = { text: `The line: ${written(progress)}`, uci: expected.uci };
       setOutcome(
         result.engine?.good
           ? {
@@ -849,7 +853,7 @@ function Session({
     setOutcome({
       correct: false,
       suggested: 1,
-      message: rest.length > 1 ? `The line: ${lineLabel(rest)}.` : `The move is ${expectedMove.san}.`,
+      message: rest.length > 1 ? `The line: ${written(progress)}.` : `The move is ${expectedMove.san}${marks[progress] ?? ''}.`,
       arrow: expectedMove.uci,
     });
   };
@@ -889,7 +893,7 @@ function Session({
             {card.saved.sideToSolve === 'white' ? 'White' : 'Black'} to play.{' '}
             {multi ? `Find the line: move ${Math.floor(progress / 2) + 1} of ${Math.ceil(solution.length / 2)}.` : 'Find the move.'}
           </p>
-          {multi && progress > 0 && <p className="text-sm text-muted">{lineLabel(solution.slice(0, progress))}</p>}
+          {multi && progress > 0 && <p className="text-sm text-muted">{written(0, progress)}</p>}
           {ready && !outcome && (
             <input
               aria-label="Type your move"

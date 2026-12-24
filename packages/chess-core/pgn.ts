@@ -516,17 +516,27 @@ export function answerProblem(fen: string, text: string | null | undefined): str
 }
 
 export function answerLine(fen: string, text: string | null | undefined): MoveNode[] {
-  const out: MoveNode[] = [];
+  return markedAnswerLine(fen, text).map((m) => m.node);
+}
+
+/**
+ * The answer's moves with the marks written after them ("Rd8!", "Qxf7!?"), each move's own (empty when
+ * none), so the line can be shown as it was written.
+ */
+export function markedAnswerLine(fen: string, text: string | null | undefined): { node: MoveNode; mark: string }[] {
+  const out: { node: MoveNode; mark: string }[] = [];
   let node = createGame(fen).root;
   for (const word of (text ?? '').replace(/\{[^}]*\}/g, ' ').split(/\s+/)) {
-    const token = word.replace(/^\d+\.+/, '').replace(/^\.+/, '').replace(/[!?]+$/, '');
+    const bare = word.replace(/^\d+\.+/, '').replace(/^\.+/, '');
+    const mark = /[!?]+$/.exec(bare)?.[0] ?? '';
+    const token = bare.slice(0, bare.length - mark.length);
     if (!token || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(token)) continue;
     try {
       node = playMove(node, token);
     } catch {
       break;
     }
-    out.push(node);
+    out.push({ node, mark });
   }
   return out;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Game, type MoveNode, addMove, getHeader, mainlineFrom } from '../tree.ts';
-import { PgnParseError, answerLine, answerProblem, parseGame, parsePgn, writePgn } from '../pgn.ts';
+import { PgnParseError, answerLine, answerProblem, markedAnswerLine, parseGame, parsePgn, writePgn } from '../pgn.ts';
 
 /** The tree without node ids, for comparing two parses. */
 function shape(node: MoveNode): unknown {
@@ -261,6 +261,8 @@ describe('answerLine', () => {
   it('reads the moves of a written answer, whatever the numbering', () => {
     expect(answerLine(GREEK_GIFT, '8. Bxh7+ Kxh7 9. Ng5+ Kg8 10. Qh5').map((n) => n.san)).toEqual(['Bxh7+', 'Kxh7', 'Ng5+', 'Kg8', 'Qh5']);
     expect(answerLine(GREEK_GIFT, 'Bxh7+! Kxh7').map((n) => n.san)).toEqual(['Bxh7+', 'Kxh7']);
+    // The marks written after the moves are kept apart, to show the line as written.
+    expect(markedAnswerLine(GREEK_GIFT, '8. Bxh7+! Kxh7 9. Ng5+!? Kg8').map((m) => m.node.san + m.mark)).toEqual(['Bxh7+!', 'Kxh7', 'Ng5+!?', 'Kg8']);
     expect(answerLine('3r2k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1', '1... Rd1# 0-1').map((n) => n.san)).toEqual(['Rd1#']);
   });
 
