@@ -126,12 +126,14 @@ database path.
   board (adds the line from the start to the current move), or by importing a PGN with
   variations. Each move is mine or an expected reply, must-know or nice-to-know, with a
   comment. A move of mine is the main one (what I play) or a side move (an alternative I
-  know); the opponent's replies are all prepared alike, and **Move to top** only sets which
+  know); the opponent's replies are all prepared alike, and **Make main reply** only sets which
   is listed first, which the PGN export writes as the main line. Drills bring must-know
   replies up three times as often as nice-to-know ones.
 - Switches above the repertoire's board: **Engine lines** (**E**: Stockfish's lines, with
   the eval bar, depth, strength and threat mode **T**), **Best-move arrow** (**A**, purple)
-  and **Variation arrows** (**V**, the prepared moves). **Space** adds the engine's best
+  and **Variation arrows** (**V**, the prepared moves: yours green, a side move of yours pale
+  green, the opponent's main reply blue, the other replies yellow; **Make main reply** on a
+  reply chooses the blue one). **Space** adds the engine's best
   move to the repertoire, and a click on a move in an engine line adds the line up to it.
 - The mouse wheel over a board steps through the moves, on the analysis board and the
   repertoire's.

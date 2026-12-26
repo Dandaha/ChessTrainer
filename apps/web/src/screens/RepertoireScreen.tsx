@@ -431,10 +431,12 @@ export function RepertoireScreen() {
       ? movesHere.map((e) => ({
           orig: e.uci.slice(0, 2) as DrawShape['orig'],
           dest: e.uci.slice(2, 4) as DrawShape['orig'],
-          brush: e.isMyMove ? (e.isMain ? 'green' : 'blue') : 'yellow',
+          // Mine: green, a side move pale green. The opponent's: the main reply blue, where the line
+          // goes on by itself; the other replies prepared yellow.
+          brush: e.isMyMove ? (e.isMain ? 'green' : 'paleGreen') : e.isMain ? 'blue' : 'yellow',
         }))
       : []),
-    // The engine's best move in purple: blue is a side move of mine here.
+    // The engine's best move in purple: blue is the opponent's main reply here.
     ...(showBest ? engineArrow(best, 'purple') : []),
     ...engineArrow(threatLine, 'red'),
     // Arrows and circles the move's comment carries ([%cal] [%csl], from a PGN).
@@ -958,9 +960,9 @@ function MoveEditor({
             type="button"
             className={buttonClass}
             onClick={() => void update({ isMain: true })}
-            title="List this reply first here; the PGN export writes it as the main line. Replies are trained alike either way."
+            title="The reply the line goes on with: its arrow turns blue, it is listed first, and the PGN export writes it as the main line. Replies are trained alike either way."
           >
-            Move to top
+            Make main reply
           </button>
         ))}
     </>

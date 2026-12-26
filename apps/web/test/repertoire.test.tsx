@@ -76,10 +76,10 @@ describe('the repertoire', () => {
     const rows = () => [...tree.querySelectorAll('[data-line]')].map((l) => l.textContent);
     await waitFor(() => expect(rows()).toEqual(['▾1.e4', '▾1...e5', '▾1...c5', '▾1.d4side']));
 
-    // A reply listed second can be moved to the top; my side move can be made the main one.
+    // A reply listed second can be made the main one; so can my side move.
     fireEvent.click(screen.getByRole('button', { name: '1...c5' }));
     expect(screen.queryByRole('button', { name: 'Make main line' })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'Move to top' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Make main reply' }));
     await waitFor(() => expect(rows()).toEqual(['▾1.e4', '▾1...c5', '▾1...e5', '▾1.d4side']));
     fireEvent.click(screen.getByRole('button', { name: '1.d4side' }));
     expect(await screen.findByRole('button', { name: 'Make main line' })).toBeTruthy();
